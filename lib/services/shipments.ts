@@ -60,42 +60,56 @@ function freightColumns(freight: ExplicitFreight | null) {
   return { freightActual: freight?.actual ?? null, freightPaid: freight?.paid ?? null, freightRecoverable: freight?.recoverable ?? null };
 }
 
+/**
+ * Validates a draft and prices its lines exactly as saving would, without writing.
+ * Saving and the MCP preview both use it, so the preview shows the prices that get stored.
+ */
+export async function resolveShipmentDraft(db: Prisma.TransactionClient, input: ShipmentInput, id?: string) {
+  const freight = freightFromInput(input);
+  const channel = await db.channel.findUnique({ where: { id: input.channelId } });
+  if (!channel?.active || !["CONSIGNMENT", "BUYOUT"].includes(channel.type)) throw new Error("請選擇有效的經銷通路");
+  if (input.kind === "CONSIGNMENT" && channel.type !== "CONSIGNMENT") throw new Error("寄賣出貨需要寄賣通路");
+  const products = await db.product.findMany({ where: { id: { in: input.lines.map((line) => line.productId) }, active: true } });
+  if (products.length !== input.lines.length || products.some((product) => product.listPrice == null)) throw new Error("商品不存在、已停用或尚未設定售價");
+  const rate = input.kind === "BUYOUT" ? 0.5 : Number(channel.settlementRate ?? 0);
+  if (rate <= 0 || rate > 1) throw new Error("請先設定通路寄賣結算比例");
+  const existing = id ? await db.shipment.findUnique({ where: { id }, include: { lines: true } }) : null;
+  if (id) {
+    if (!existing || existing.status !== "DRAFT") throw new Error("找不到可編輯的草稿");
+    if (existing.sheetSpreadsheetId && existing.channelId !== input.channelId) throw new Error("已建立工作表的出貨單無法變更通路");
+  }
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const data = {
+    channelId: input.channelId, kind: input.kind,
+    plannedDate: input.plannedDate ? new Date(`${input.plannedDate}T00:00:00+08:00`) : null,
+    recipient: input.recipient || null, contactPhone: input.contactPhone || null, address: input.address || null, note: input.note || null,
+    shippingMethod: input.shippingMethod || null,
+    ...freightColumns(freight),
+  };
+  const lines = input.lines.map((line) => {
+    const product = byId.get(line.productId)!;
+    const retailPrice = Number(product.listPrice);
+    // Keep the original price snapshot while the deal terms stay the same.
+    const snapshot = existing?.channelId === input.channelId && existing.kind === input.kind ? existing.lines.find((item) => item.productId === product.id) : undefined;
+    return {
+      productId: product.id, sku: snapshot?.sku ?? product.sku, name: snapshot?.name ?? product.name, size: snapshot ? snapshot.size : product.size, quantity: line.quantity,
+      retailPrice: snapshot ? Number(snapshot.retailPrice) : retailPrice,
+      tradePrice: snapshot ? Number(snapshot.tradePrice) : Math.round((retailPrice * rate + Number.EPSILON) * 100) / 100,
+    };
+  });
+  return { channel, rate, freight, existing, data, lines };
+}
+
 export async function saveShipment(input: ShipmentInput, actor: MovementActor, id?: string) {
   assertWrite(actor);
-  const freight = freightFromInput(input);
+  freightFromInput(input);
   return shipmentTransaction(async (tx) => {
     if (id) await lockShipment(tx, id);
-    const channel = await tx.channel.findUnique({ where: { id: input.channelId } });
-    if (!channel?.active || !["CONSIGNMENT", "BUYOUT"].includes(channel.type)) throw new Error("請選擇有效的經銷通路");
-    if (input.kind === "CONSIGNMENT" && channel.type !== "CONSIGNMENT") throw new Error("寄賣出貨需要寄賣通路");
-    const products = await tx.product.findMany({ where: { id: { in: input.lines.map((line) => line.productId) }, active: true } });
-    if (products.length !== input.lines.length || products.some((product) => product.listPrice == null)) throw new Error("商品不存在、已停用或尚未設定售價");
-    const rate = input.kind === "BUYOUT" ? 0.5 : Number(channel.settlementRate ?? 0);
-    if (rate <= 0 || rate > 1) throw new Error("請先設定通路寄賣結算比例");
-    const byId = new Map(products.map((product) => [product.id, product]));
-    const data = {
-      channelId: input.channelId, kind: input.kind,
-      plannedDate: input.plannedDate ? new Date(`${input.plannedDate}T00:00:00+08:00`) : null,
-      recipient: input.recipient || null, contactPhone: input.contactPhone || null, address: input.address || null, note: input.note || null,
-      shippingMethod: input.shippingMethod || null,
-      ...freightColumns(freight),
-    };
-    let shipment;
-    const existing = id ? await tx.shipment.findUnique({ where: { id }, include: { lines: true } }) : null;
-    if (id) {
-      if (!existing || existing.status !== "DRAFT") throw new Error("找不到可編輯的草稿");
-      if (existing.sheetSpreadsheetId && existing.channelId !== input.channelId) throw new Error("已建立工作表的出貨單無法變更通路");
-      shipment = await tx.shipment.update({ where: { id }, data });
-      await tx.shipmentLine.deleteMany({ where: { shipmentId: id } });
-    } else shipment = await tx.shipment.create({ data });
-    await tx.shipmentLine.createMany({ data: input.lines.map((line) => {
-      const product = byId.get(line.productId)!;
-      const retailPrice = Number(product.listPrice);
-      // Keep the original price snapshot while the deal terms stay the same.
-      const snapshot = existing?.channelId === input.channelId && existing.kind === input.kind ? existing.lines.find((item) => item.productId === product.id) : undefined;
-      return { shipmentId: shipment.id, productId: product.id, sku: snapshot?.sku ?? product.sku, name: snapshot?.name ?? product.name, size: snapshot ? snapshot.size : product.size, quantity: line.quantity, retailPrice: snapshot?.retailPrice ?? retailPrice, tradePrice: snapshot?.tradePrice ?? Math.round((retailPrice * rate + Number.EPSILON) * 100) / 100 };
-    }) });
-    await tx.auditLog.create({ data: { userId: actor.userId, action: id ? "SHIPMENT_DRAFT_UPDATED" : "SHIPMENT_DRAFT_CREATED", entityType: "Shipment", entityId: shipment.id, metadata: { freight }, ipAddress: actor.ipAddress ?? null } });
+    const { freight, data, lines } = await resolveShipmentDraft(tx, input, id);
+    const shipment = id ? await tx.shipment.update({ where: { id }, data }) : await tx.shipment.create({ data });
+    if (id) await tx.shipmentLine.deleteMany({ where: { shipmentId: id } });
+    await tx.shipmentLine.createMany({ data: lines.map((line) => ({ shipmentId: shipment.id, ...line })) });
+    await tx.auditLog.create({ data: { userId: actor.userId, action: id ? "SHIPMENT_DRAFT_UPDATED" : "SHIPMENT_DRAFT_CREATED", entityType: "Shipment", entityId: shipment.id, metadata: { freight, source: actor.source ?? "WEB" }, ipAddress: actor.ipAddress ?? null } });
     return tx.shipment.findUniqueOrThrow({ where: { id: shipment.id }, include: { lines: true } });
   });
 }

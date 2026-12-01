@@ -78,7 +78,7 @@ test("modern tools/list uses a complete result, private zero-TTL cache and per-r
   const secondJson = await data(second);
   const viewerNames = (firstJson.result?.tools as Array<{ name: string }>).map((tool) => tool.name);
   const staffNames = (secondJson.result?.tools as Array<{ name: string }>).map((tool) => tool.name);
-  assert.deepEqual(viewerNames, ["get_inventory", "get_inventory_by_channel", "get_low_stock"]);
+  assert.deepEqual(viewerNames, ["get_inventory", "get_inventory_by_channel", "get_low_stock", "list_shipments", "get_shipment"]);
   assert.ok(staffNames.includes("create_inventory_movement"));
   assert.ok(!viewerNames.includes("create_inventory_movement"));
   assert.equal(firstJson.result?.resultType, "complete");
@@ -142,7 +142,7 @@ test("legacy initialize and tools/list remain compatible", async () => {
   const response = await handleAuthenticatedMcpRequest(legacyRequest("tools/list"), viewer);
   const json = await data(response);
   assert.equal(response.status, 200);
-  assert.deepEqual((json.result?.tools as Array<{ name: string }>).map((tool) => tool.name), ["get_inventory", "get_inventory_by_channel", "get_low_stock"]);
+  assert.deepEqual((json.result?.tools as Array<{ name: string }>).map((tool) => tool.name), ["get_inventory", "get_inventory_by_channel", "get_low_stock", "list_shipments", "get_shipment"]);
 });
 
 test("GET /mcp advertises OAuth discovery before authentication", async () => {

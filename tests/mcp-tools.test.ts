@@ -9,7 +9,7 @@ function auth(role: McpAuth["role"], scopes: McpAuth["scopes"]): McpAuth {
 
 test("viewer discovery exposes only authorized read tools", () => {
   const names = listMcpTools(auth("VIEWER", ["inventory:read", "inventory:write"])).map((tool) => tool.name);
-  assert.deepEqual(names, ["get_inventory", "get_inventory_by_channel", "get_low_stock"]);
+  assert.deepEqual(names, ["get_inventory", "get_inventory_by_channel", "get_low_stock", "list_shipments", "get_shipment"]);
 });
 
 test("staff discovery intersects role permissions with OAuth scopes", () => {
@@ -20,6 +20,11 @@ test("staff discovery intersects role permissions with OAuth scopes", () => {
     "create_sales_return",
     "create_purchase_return",
     "create_consignment_direct_fulfillment",
+    "save_shipment_draft",
+    "dispatch_shipment",
+    "update_shipment_freight",
+    "delete_shipment_draft",
+    "render_shipment_sheet",
   ]);
 });
 
@@ -160,4 +165,25 @@ test("movement query schema includes return event types", () => {
   const typeSchema = movementList?.inputSchema.properties?.type as { enum?: string[] } | undefined;
   assert.ok(typeSchema?.enum?.includes("SALES_RETURN"));
   assert.ok(typeSchema?.enum?.includes("PURCHASE_RETURN"));
+});
+
+test("shipment tools: reads for every role, writes need Staff/Admin, inventory:write and a confirmation token", async () => {
+  for (const role of ["VIEWER", "STAFF", "ADMIN"] as const) {
+    const reads = listMcpTools(auth(role, ["inventory:read"])).filter((tool) => tool.name.includes("shipment"));
+    assert.deepEqual(reads.map((tool) => tool.name), ["list_shipments", "get_shipment"]);
+    for (const definition of reads) assert.deepEqual(definition.annotations, { readOnlyHint: true, idempotentHint: true, destructiveHint: false });
+  }
+  assert.deepEqual(listMcpTools(auth("VIEWER", ["inventory:write"])).map((tool) => tool.name), []);
+
+  const writes = listMcpTools(auth("STAFF", ["inventory:write"])).filter((tool) => tool.name.includes("shipment"));
+  assert.deepEqual(writes.map((tool) => tool.name), ["save_shipment_draft", "dispatch_shipment", "update_shipment_freight", "delete_shipment_draft", "render_shipment_sheet"]);
+  for (const definition of writes) {
+    assert.equal(definition.annotations.readOnlyHint, false);
+    assert.ok(definition.inputSchema.properties?.confirmationToken, `${definition.name} must take a confirmationToken`);
+  }
+  assert.equal(writes.find((tool) => tool.name === "delete_shipment_draft")?.annotations.destructiveHint, true);
+
+  await assert.rejects(callMcpTool("dispatch_shipment", { shipment: "x" }, auth("VIEWER", ["inventory:write"])), /角色權限不足/);
+  await assert.rejects(callMcpTool("save_shipment_draft", {}, auth("STAFF", ["inventory:read"])), /scope 不足/);
+  await assert.rejects(callMcpTool("list_shipments", {}, auth("STAFF", ["billing:read"])), /scope 不足/);
 });

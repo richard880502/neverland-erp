@@ -27,6 +27,8 @@ tests, lint, and Next.js build. The CI job fails if either parity suite fails.
 | Same movement schema | `create_sales_return`, `create_purchase_return` | Shipping fields, fee bounds, payer enum |
 | `consignmentDirectFulfillmentSchema` | `create_consignment_direct_fulfillment` | All fields; `productId` → `sku` |
 | `financeCreateSchema` (used by `POST /api/finance/transactions`) | `create_finance_transaction` | All allowed writable fields, required fields, status enums, item and invoice fields, numeric limits |
+| `shipmentInputSchema` (used by `POST /api/shipments`, `PUT /api/shipments/:id`) | `save_shipment_draft` | All writable fields; `lines` → `items` (`productId` or `sku`); deal type enum |
+| `freightInputSchema` (used by `PUT /api/shipments/:id/freight`) | `update_shipment_freight` | All three freight fields |
 
 The finance MCP intentionally **does not** expose `source`, `sourceRef`,
 `legacySheet`, or `legacyRow`. MCP writes must remain `MANUAL` and cannot
@@ -53,8 +55,8 @@ rejected overdrawn batches, stale confirmation previews, role and OAuth scopes.
 
 ### Important boundary
 
-These checks cover the **inventory, shipment, returns, consignment
-fulfillment, and finance-create operations listed above**. They do not claim
+These checks cover the **inventory, shipment, shipment-note, returns,
+consignment fulfillment, and finance-create operations listed above**. They do not claim
 that every ERP REST endpoint has an MCP equivalent, or that an actual
 authenticated browser HTTP session was exercised. Expand the contract table
 and tests when onboarding additional API families.

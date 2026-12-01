@@ -66,6 +66,19 @@ With `inventory:write`, Staff/Admin users can use the following two-phase tools:
 
 The read tool `list_inventory_movements` recognizes `SALES_RETURN` and `PURCHASE_RETURN`. `get_sales_summary` and `get_sales_by_channel` include `SALES_RETURN` with a negative sign, so returned quantity and refund amount reduce net quantity and net revenue.
 
+## Shipment (經銷出貨單) tools
+
+Shipment notes use the same domain services as `/shipments` and `/api/shipments`. Reads need `inventory:read` and are available to every ERP role; writes need `inventory:write` and a Staff/Admin role, and are two-phase (preview → `confirmationToken`).
+
+- `list_shipments` / `get_shipment` — drafts and dispatched notes with channel, deal type, line price snapshots, freight, claim status and sheet link.
+- `save_shipment_draft` — create a draft, or replace an existing draft's fields and lines (`shipment`). Lines are `items` with `productId` or `sku`. The preview prices lines exactly as saving would (consignment at the channel settlement rate, first buyout at 50% of list price, snapshots kept while channel and deal type are unchanged) and shows warehouse stock. Drafts never change stock.
+- `dispatch_shipment` — deducts the whole note from the warehouse in one transaction and creates the `CONSIGN_OUT` / `BUYOUT` movements; the preview shows each line's warehouse balance after dispatch.
+- `update_shipment_freight` — fill in or correct freight (`freightActual`, `freightPaid`, `freightRecoverable`). After dispatch it also syncs the shipping group, movement shipping columns and the single finance expense; freight already on a billing statement is locked.
+- `delete_shipment_draft` — destructive; drafts only. A Google Sheets tab already created is not removed.
+- `render_shipment_sheet` — creates or refreshes the note's tab from the shipment template configured under 試算表公版.
+
+A confirmation token is bound to the draft's `updatedAt` and the priced lines, so an edit on the ERP page or a price change after the preview makes the token invalid and requires a new preview.
+
 ## MCP shipping and finance parity (3.0.8)
 
 - `create_inventory_movement` supports `shippingMethod`, `shippingFee`, `shippingPayer`, and `shippingGroupKey`. When omitted, channel defaults are applied by the shared ERP movement domain service.
