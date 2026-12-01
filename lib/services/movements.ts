@@ -225,6 +225,13 @@ export async function syncShippingExpense(tx: Prisma.TransactionClient, input: M
   return financeId;
 }
 
+/** Per type and channel quantity totals for one product. Inventory deltas are linear in quantity,
+ * so these sums give the same balances as reading every historical movement, without loading them all. */
+async function productMovementTotals(tx: Prisma.TransactionClient, productId: string) {
+  const groups = await tx.stockMovement.groupBy({ by: ["type", "channelId"], where: { productId }, _sum: { quantity: true } });
+  return groups.map((group) => ({ type: group.type, channelId: group.channelId, quantity: group._sum.quantity ?? 0 }));
+}
+
 export async function createInventoryMovementInTransaction(tx: Prisma.TransactionClient, input: MovementInput, actor: MovementActor, options: ShippingOptions = {}) {
   const requiresChannel = ["SHIP", "SALES_RETURN", "CONSIGN_OUT", "CONSIGN_RETURN", "CONSIGN_SOLD", "BUYOUT"].includes(input.type);
   if (requiresChannel && !input.channelId) throw new Error("此事件必須選擇通路");
@@ -233,7 +240,7 @@ export async function createInventoryMovementInTransaction(tx: Prisma.Transactio
   const [product, channel, existing] = await Promise.all([
       tx.product.findUnique({ where: { id: input.productId } }),
       input.channelId ? tx.channel.findUnique({ where: { id: input.channelId } }) : null,
-      tx.stockMovement.findMany({ where: { productId: input.productId } }),
+      productMovementTotals(tx, input.productId),
     ]);
     if (!product) throw new Error("找不到商品");
     if (input.channelId && !channel) throw new Error("找不到通路");
@@ -310,8 +317,16 @@ export async function createInventoryMovementsBatch(inputs: MovementInput[], act
   const groupKey = randomUUID();
   const movements = await serializableTransaction(async (tx) => {
     const created = [];
-    for (const input of inputs) {
-      created.push(await createInventoryMovementInTransaction(tx, { ...input, shippingGroupKey: groupKey }, actor));
+    for (const [index, input] of inputs.entries()) {
+      try {
+        created.push(await createInventoryMovementInTransaction(tx, { ...input, shippingGroupKey: groupKey }, actor));
+      } catch (error) {
+        // Name the failing row for validation errors; database errors pass through so conflicts still retry.
+        if (inputs.length > 1 && error instanceof Error && error.constructor === Error) {
+          throw new Error(`第 ${index + 1} 筆：${error.message}`, { cause: error });
+        }
+        throw error;
+      }
     }
     return created;
   });
@@ -351,7 +366,7 @@ export async function createConsignmentDirectFulfillment(input: ConsignmentDirec
       tx.product.findUnique({ where: { id: input.productId } }),
       tx.channel.findUnique({ where: { id: input.sourceChannelId } }),
       tx.channel.findUnique({ where: { id: input.salesChannelId } }),
-      tx.stockMovement.findMany({ where: { productId: input.productId } }),
+      productMovementTotals(tx, input.productId),
     ]);
     if (!product) throw new Error("找不到商品");
     if (!sourceChannel || sourceChannel.type !== "CONSIGNMENT") throw new Error("寄賣代發來源必須是寄賣通路");
@@ -402,7 +417,7 @@ export async function reverseInventoryMovement(id: string, actor: MovementActor)
     const shippingRow = (await tx.$queryRaw<ShippingMovementRow[]>(Prisma.sql`
       SELECT "shippingGroupKey" FROM "StockMovement" WHERE "id" = ${id} LIMIT 1
     `))[0];
-    const existing = await tx.stockMovement.findMany({ where: { productId: original.productId } });
+    const existing = await productMovementTotals(tx, original.productId);
     const current = sumInventory(existing); const reverseDelta = deltas(original.type, -original.quantity);
     if (current.warehouse + reverseDelta.warehouse < 0) throw new Error("沖銷後倉庫會出現負庫存，請先處理後續交易");
     if (current.sold + reverseDelta.sold < 0) throw new Error("沖銷後已售數量會出現負數，請先處理後續交易");

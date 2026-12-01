@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ExternalLink, FileSpreadsheet, PackageCheck, Pencil, Plus, Trash2, Truck } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { REQUEST_TIMEOUT_MS, requestJson } from "@/lib/client-request";
 import { ShipmentProductPicker, type ShipmentKind, type ShipmentProduct, type ShipmentSelection } from "@/components/ShipmentProductPicker";
 
 type Channel = {
@@ -23,7 +24,6 @@ type FormState = {
 };
 
 const shippingMethods = ["7-11 店到店", "全家店到店", "郵局", "黑貓宅急便", "新竹物流", "Lalamove", "親送", "其他"];
-const REQUEST_TIMEOUT_MS = 30_000;
 // Building a sheet makes several Google Sheets calls, each capped server-side.
 const SHEET_TIMEOUT_MS = 90_000;
 const emptyFreight: FreightDraft = { actual: "", paid: "", recoverable: "" };
@@ -142,25 +142,16 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
 
   async function call(url: string, init: RequestInit, success: string, action: string, timeoutMs = REQUEST_TIMEOUT_MS) {
     setPending(action); setMessage(null);
-    // A request that never answers must not leave the whole page locked until a reload.
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(url, { ...init, signal: controller.signal, headers: { "content-type": "application/json" } });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error ?? "操作失敗");
-      setMessage({ tone: "ok", text: success });
-      router.refresh();
-      return result;
-    } catch (error) {
-      const timedOut = controller.signal.aborted;
-      setMessage({ tone: "error", text: timedOut ? "伺服器太久沒有回應，請稍後重試；結果可能已儲存，請先確認下方出貨紀錄。" : error instanceof Error ? error.message : "操作失敗" });
-      if (timedOut) router.refresh();
+    const result = await requestJson(url, init, { timeoutMs });
+    setPending(null);
+    if (!result.ok) {
+      setMessage({ tone: "error", text: result.timedOut ? "伺服器太久沒有回應，請稍後重試；結果可能已儲存，請先確認下方出貨紀錄。" : result.error });
+      if (result.timedOut) router.refresh();
       return null;
-    } finally {
-      window.clearTimeout(timer);
-      setPending(null);
     }
+    setMessage({ tone: "ok", text: success });
+    router.refresh();
+    return result.data;
   }
 
   async function submit(event: React.FormEvent) {
