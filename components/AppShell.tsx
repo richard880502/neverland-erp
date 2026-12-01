@@ -9,6 +9,7 @@ const workspaceLinks = [
   { href: "/", label: "營運儀表板", icon: BarChart3 },
   { href: "/inventory", label: "即時庫存", icon: Boxes },
   { href: "/movements", label: "庫存異動", icon: Route },
+  { href: "/shipments", label: "經銷出貨單", icon: PackagePlus },
   { href: "/billing", label: "請款管理", icon: ReceiptText },
   { href: "/finance", label: "財務管理", icon: CircleDollarSign },
   { href: "/products", label: "商品主檔", icon: ShoppingBag },
@@ -19,6 +20,7 @@ const settingsLinks = [
   { href: "/account", label: "帳號與安全", icon: ShieldCheck },
   { href: "/users", label: "使用者控管", icon: Users, adminOnly: true },
   { href: "/settings/sync", label: "Google Sheet 同步", icon: DatabaseZap, adminOnly: true },
+  { href: "/settings/sheet-templates", label: "試算表公版", icon: ReceiptText, adminOnly: true },
   { href: "/settings/mcp", label: "AI Assistants / MCP", icon: Bot },
   { href: "/settings/api-keys", label: "API Key 管理", icon: KeyRound, adminOnly: true },
 ];
