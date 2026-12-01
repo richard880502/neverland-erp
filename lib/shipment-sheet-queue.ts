@@ -4,26 +4,32 @@ import { prisma } from "@/lib/prisma";
 import { getDocumentSheetSetting } from "@/lib/document-sheet-settings";
 import { lockShipment } from "@/lib/services/shipment-lock";
 import { renderShipmentSheetRemote } from "@/lib/shipment-google-sheet";
+import { describeRenderFailure, isStaleSheetJob, SHEET_RENDER_EXPIRED as EXPIRED } from "@/lib/shipment-sheet-failure";
 
 const LEASE_MS = 5 * 60_000;
-const EXPIRED = "出貨表處理程序中斷或逾時；請確認試算表後重新產生。";
-const CHANGED = "出貨單已修改，已取消排隊中的出貨表；請重新產生。";
-const FAILED = "Google 出貨表更新未完成；請確認試算表後再試。";
 const BUSY = "這張出貨表正在背景處理，請稍後再修改此出貨單。";
 
-export function shipmentSheetJobView(s: Pick<Shipment, "sheetJobId" | "sheetJobStatus" | "sheetJobError" | "sheetUrl">) {
+export function shipmentSheetJobView(s: Pick<Shipment, "sheetJobId" | "sheetJobStatus" | "sheetJobError" | "sheetJobRequestedAt" | "sheetUrl">) {
   if (!s.sheetJobId || !s.sheetJobStatus) return null;
-  return { jobId: s.sheetJobId, status: s.sheetJobStatus, error: s.sheetJobError, url: s.sheetJobStatus === "SUCCEEDED" ? s.sheetUrl : null };
+  const requestedAt = s.sheetJobRequestedAt?.toISOString() ?? null;
+  return {
+    jobId: s.sheetJobId, status: s.sheetJobStatus, error: s.sheetJobError, requestedAt,
+    // Queued for longer than a running worker needs to claim it: the worker is probably down.
+    stale: isStaleSheetJob({ status: s.sheetJobStatus, requestedAt }, Date.now()),
+    url: s.sheetJobStatus === "SUCCEEDED" ? s.sheetUrl : null,
+  };
 }
 
-/** Called with the existing shipment lock held, before a business mutation. */
+/** Called with the existing shipment lock held, before a business mutation.
+ * A queued (PENDING) render stays queued: the worker reads the shipment when it
+ * claims the job, so the sheet picks up this edit. Only a render already in
+ * progress blocks edits, since it is writing a snapshot taken before them.
+ */
 export async function prepareShipmentMutation(tx: Prisma.TransactionClient, id: string) {
   const s = await tx.shipment.findUnique({ where: { id }, select: { sheetJobStatus: true, sheetJobLeaseUntil: true } });
   if (s?.sheetJobStatus === "PROCESSING") {
     if (!s.sheetJobLeaseUntil || s.sheetJobLeaseUntil > new Date()) throw new Error(BUSY);
     await tx.shipment.update({ where: { id }, data: { sheetJobStatus: "FAILED", sheetJobError: EXPIRED, sheetJobLeaseUntil: null } });
-  } else if (s?.sheetJobStatus === "PENDING") {
-    await tx.shipment.update({ where: { id }, data: { sheetJobStatus: "FAILED", sheetJobError: CHANGED, sheetJobLeaseUntil: null } });
   }
 }
 
@@ -47,7 +53,7 @@ export async function enqueueShipmentSheet(id: string, actorId: string, expected
 }
 
 export async function getShipmentSheetJob(id: string) {
-  const s = await prisma.shipment.findUnique({ where: { id }, select: { sheetJobId: true, sheetJobStatus: true, sheetJobError: true, sheetUrl: true } });
+  const s = await prisma.shipment.findUnique({ where: { id }, select: { sheetJobId: true, sheetJobStatus: true, sheetJobError: true, sheetJobRequestedAt: true, sheetUrl: true } });
   if (!s) throw new Error("找不到出貨單");
   return shipmentSheetJobView(s);
 }
@@ -94,10 +100,11 @@ export async function processShipmentSheetQueue(render: typeof renderShipmentShe
       if (updated.count !== 1) throw new Error(EXPIRED);
       await tx.auditLog.create({ data: { userId: actorId, action: "SHIPMENT_SHEET_RENDERED", entityType: "Shipment", entityId: shipment.id, metadata: { jobId } } });
     });
-  } catch {
+  } catch (error) {
+    const reason = describeRenderFailure(error);
     await prisma.shipment.updateMany({ where: { id: shipment.id, sheetJobId: jobId, sheetJobStatus: "PROCESSING" },
-      data: { sheetJobStatus: "FAILED", sheetJobLeaseUntil: null, sheetJobError: FAILED } });
-    console.error("[shipment-sheet-queue] render failed", { shipmentId: shipment.id, jobId });
+      data: { sheetJobStatus: "FAILED", sheetJobLeaseUntil: null, sheetJobError: reason } });
+    console.error("[shipment-sheet-queue] render failed", { shipmentId: shipment.id, jobId, reason }, error);
   }
   return true;
 }
