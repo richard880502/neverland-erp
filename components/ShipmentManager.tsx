@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ExternalLink, FileSpreadsheet, PackageCheck, Pencil, Plus, Trash2, Truck } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { REQUEST_TIMEOUT_MS, requestJson } from "@/lib/client-request";
+import { isStaleSheetJob } from "@/lib/shipment-sheet-failure";
 import { ShipmentProductPicker, type ShipmentKind, type ShipmentProduct, type ShipmentSelection } from "@/components/ShipmentProductPicker";
 
 type Channel = {
@@ -13,7 +14,7 @@ type Channel = {
 };
 type Line = { productId: string; sku: string; name: string; size: string | null; quantity: number; retailPrice: number; tradePrice: number };
 type Freight = { actual: number; paid: number; recoverable: number } | null;
-type SheetJob = { jobId: string; status: "PENDING" | "PROCESSING" | "SUCCEEDED" | "FAILED"; error: string | null; url: string | null };
+type SheetJob = { jobId: string; status: "PENDING" | "PROCESSING" | "SUCCEEDED" | "FAILED"; error: string | null; requestedAt: string | null; url: string | null };
 const activeSheetJob = (job: SheetJob | null | undefined) => job?.status === "PENDING" || job?.status === "PROCESSING";
 type Shipment = {
   id: string; channelId: string; channel: string; kind: ShipmentKind; status: "DRAFT" | "DISPATCHED"; createdDate: string; plannedDate: string; dispatchedAt: string | null;
@@ -100,6 +101,8 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
   const [filter, setFilter] = useState<"ALL" | "DRAFT" | "DISPATCHED">("ALL");
 
   const activeIds = shipments.filter((shipment) => activeSheetJob(shipment.sheetJob)).map((shipment) => shipment.id).join(",");
+  // Client clock for "queued too long"; set only after mount so server and client render the same markup.
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     if (!activeIds) return;
     let stopped = false;
@@ -107,6 +110,7 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
     const poll = async () => {
       const results = await Promise.all(activeIds.split(",").map((id) => requestJson<{ sheetJob: SheetJob | null }>(`/api/shipments/${id}/sheet`, { cache: "no-store" }, { timeoutMs: 5000 })));
       if (stopped) return;
+      setNow(Date.now());
       if (results.some((result) => result.ok && !activeSheetJob(result.data.sheetJob))) router.refresh();
       timer = setTimeout(poll, 5000);
     };
@@ -325,7 +329,8 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
             <td><div className="shipment-row-actions">
               {canWrite && <button type="button" className="btn btn-secondary" disabled={busy || activeSheetJob(shipment.sheetJob) || (!hasSheetSetting && !shipment.sheetUrl)} onClick={() => call(`/api/shipments/${shipment.id}/sheet`, { method: "POST" }, "出貨表已排入背景處理，可繼續操作其他功能。", `sheet:${shipment.id}`)} title="建立或更新 Google 試算表出貨單"><FileSpreadsheet size={14} />{pending === `sheet:${shipment.id}` ? "送出中…" : shipment.sheetJob?.status === "PENDING" ? "出貨表等待中…" : shipment.sheetJob?.status === "PROCESSING" ? "出貨表處理中…" : shipment.sheetUrl ? "更新出貨表" : "產生出貨表"}</button>}
               {shipment.sheetJob?.status === "FAILED" && <span className="form-error">{shipment.sheetJob.error}</span>}
-               {shipment.sheetUrl && <a className="btn btn-secondary" href={shipment.sheetUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />開啟</a>}
+              {now !== null && isStaleSheetJob(shipment.sheetJob, now) && <span className="form-error">出貨表排隊超過 2 分鐘仍未開始，背景程式可能沒有在執行；請通知管理員檢查 worker。</span>}
+              {shipment.sheetUrl && <a className="btn btn-secondary" href={shipment.sheetUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />開啟</a>}
               {canWrite && shipment.status === "DRAFT" && <>
                 <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => startEdit(shipment)}><Pencil size={14} />編輯</button>
                 <button type="button" className="btn btn-primary" disabled={busy} onClick={() => dispatch(shipment)}><PackageCheck size={14} />{pending === `dispatch:${shipment.id}` ? "出貨中…" : "確認出貨"}</button>
