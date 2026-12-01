@@ -33,4 +33,4 @@ COPY --from=builder /app/.next/static ./.next/static
 # Exercise the standalone worker entrypoint using only production dependencies.
 RUN DATABASE_URL=postgresql://check:check@localhost:5432/check npm run worker -- --check
 EXPOSE 3000
-CMD ["sh", "-c", "npx prisma migrate deploy --config=./prisma.config.ts && npm run db:seed && node server.js"]
+CMD ["sh", "scripts/docker-start.sh"]
