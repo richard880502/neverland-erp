@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import type { ExplicitFreight, MovementActor } from "@/lib/services/movements";
 import { assertFreight, createInventoryMovementInTransaction, serializableTransaction, syncShippingExpense, upsertShippingGroup } from "@/lib/services/movements";
+import { isLockTimeoutError, lockShipment, SHIPMENT_BUSY_MESSAGE } from "@/lib/services/shipment-lock";
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().nullable();
 const optionalMoney = z.union([z.literal(""), z.null(), z.coerce.number().min(0).max(1_000_000)]).optional();
@@ -25,7 +26,16 @@ export type ShipmentInput = z.infer<typeof shipmentInputSchema>;
 export type FreightInput = z.infer<typeof freightInputSchema>;
 
 const shipmentGroupKey = (id: string) => `SHIPMENT:${id}`;
-const lockShipment = (tx: Prisma.TransactionClient, id: string) => tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`shipment-sheet:${id}`}))::text`);
+
+/** Any lock wait in a shipment write is bounded by `lockShipment`; report it as "busy, retry" rather than a raw SQL error. */
+async function shipmentTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  try {
+    return await serializableTransaction(work);
+  } catch (error) {
+    if (isLockTimeoutError(error)) throw new Error(SHIPMENT_BUSY_MESSAGE);
+    throw error;
+  }
+}
 
 function assertWrite(actor: MovementActor) {
   if (actor.role !== "ADMIN" && actor.role !== "STAFF") throw new Error("FORBIDDEN");
@@ -53,7 +63,7 @@ function freightColumns(freight: ExplicitFreight | null) {
 export async function saveShipment(input: ShipmentInput, actor: MovementActor, id?: string) {
   assertWrite(actor);
   const freight = freightFromInput(input);
-  return serializableTransaction(async (tx) => {
+  return shipmentTransaction(async (tx) => {
     if (id) await lockShipment(tx, id);
     const channel = await tx.channel.findUnique({ where: { id: input.channelId } });
     if (!channel?.active || !["CONSIGNMENT", "BUYOUT"].includes(channel.type)) throw new Error("請選擇有效的經銷通路");
@@ -92,7 +102,7 @@ export async function saveShipment(input: ShipmentInput, actor: MovementActor, i
 
 export async function deleteShipmentDraft(id: string, actor: MovementActor) {
   assertWrite(actor);
-  return serializableTransaction(async (tx) => {
+  return shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id } });
     if (!shipment) throw new Error("找不到出貨單");
@@ -105,7 +115,7 @@ export async function deleteShipmentDraft(id: string, actor: MovementActor) {
 
 export async function dispatchShipment(id: string, actor: MovementActor) {
   assertWrite(actor);
-  return serializableTransaction(async (tx) => {
+  return shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id }, include: { lines: true } });
     if (!shipment) throw new Error("找不到出貨單");
@@ -137,7 +147,7 @@ export async function dispatchShipment(id: string, actor: MovementActor) {
 export async function updateShipmentFreight(id: string, input: FreightInput, actor: MovementActor) {
   assertWrite(actor);
   const freight = freightFromInput(input);
-  return serializableTransaction(async (tx) => {
+  return shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id }, include: { channel: true, lines: { include: { movement: { include: { product: true } } } } } });
     if (!shipment) throw new Error("找不到出貨單");
