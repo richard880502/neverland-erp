@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { deltas, isSale, salesSign, sumInventory } from "@/lib/inventory";
 import { measureErpLoad } from "@/lib/erp-timing";
+import { inventoryMovementTotals } from "@/lib/inventory-balance";
 
 export async function getInventoryRows() {
   const [products, groupedMovements, channels] = await Promise.all([
@@ -9,11 +10,7 @@ export async function getInventoryRows() {
       select: { id: true, sku: true, name: true, size: true, imagePath: true, imageThumbPath: true, safetyStock: true },
       orderBy: [{ name: "asc" }, { size: "asc" }],
     })),
-    measureErpLoad("inventory.movement-totals", () => prisma.stockMovement.groupBy({
-      by: ["productId", "channelId", "type"],
-      where: { product: { active: true }, quantity: { not: 0 } },
-      _sum: { quantity: true },
-    })),
+    measureErpLoad("inventory.movement-totals", () => inventoryMovementTotals(prisma, { activeOnly: true })),
     measureErpLoad("inventory.channels", () => prisma.channel.findMany({
       select: { id: true, name: true, type: true },
     })),
@@ -29,7 +26,7 @@ export async function getInventoryRows() {
     const movements = groupedByProduct.get(product.id) ?? [];
     const totals = sumInventory(movements.map((movement) => ({
       type: movement.type,
-      quantity: movement._sum.quantity ?? 0,
+      quantity: movement.quantity,
     })));
     const locationMap = new Map<string, { id: string; name: string; type: string; quantity: number }>();
     for (const movement of movements) {
@@ -38,7 +35,7 @@ export async function getInventoryRows() {
       if (!channel || direction === 0) continue;
       // Keep locations whose real movements net to zero, as in the row-by-row ledger.
       const current = locationMap.get(channel.id) ?? { ...channel, quantity: 0 };
-      current.quantity += direction * (movement._sum.quantity ?? 0);
+      current.quantity += direction * (movement.quantity);
       locationMap.set(channel.id, current);
     }
     return {

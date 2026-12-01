@@ -1,3 +1,4 @@
+import { inventoryMovementTotals } from "@/lib/inventory-balance";
 import { randomUUID } from "node:crypto";
 import { Prisma, type UserRole } from "@prisma/client";
 import { z } from "zod";
@@ -228,8 +229,7 @@ export async function syncShippingExpense(tx: Prisma.TransactionClient, input: M
 /** Per type and channel quantity totals for one product. Inventory deltas are linear in quantity,
  * so these sums give the same balances as reading every historical movement, without loading them all. */
 async function productMovementTotals(tx: Prisma.TransactionClient, productId: string) {
-  const groups = await tx.stockMovement.groupBy({ by: ["type", "channelId"], where: { productId }, _sum: { quantity: true } });
-  return groups.map((group) => ({ type: group.type, channelId: group.channelId, quantity: group._sum.quantity ?? 0 }));
+  return inventoryMovementTotals(tx, { productId });
 }
 
 export async function createInventoryMovementInTransaction(tx: Prisma.TransactionClient, input: MovementInput, actor: MovementActor, options: ShippingOptions = {}) {
