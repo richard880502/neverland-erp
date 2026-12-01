@@ -4,9 +4,21 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.2.1** · **準備發布：v3.3.0**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **最新已發布版本：v3.3.0** · **準備發布：v3.3.1**（完成 CI 後，透過 GitHub Actions 手動發布）
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.3.1 — 出貨單與庫存異動不再卡住、MCP 出貨單工具
+
+- **出貨單不再卡在「儲存中」**：同一張出貨單的儲存、確認出貨、刪除與運費修改，等待其他操作（例如更新出貨表）最多 5 秒，逾時即提示「正在處理中，請稍候再試」，不再無限等待到必須重新整理。Google Sheets 每次呼叫上限 12 秒且不自動重試，出貨表交易時限改為 75 秒；資料庫連線池等待上限 15 秒。各按鈕只顯示自己的處理中狀態。
+- **庫存異動批次一次寫入**：表格式入口改為單一請求、單一交易寫入整批，失敗時整批不寫入並標示「第 N 筆」原因，不再出現前半批已寫入的情況。新增、寄賣代發與沖銷的庫存檢查改由 PostgreSQL 依類型與通路加總，不再每次讀取商品全部歷史異動。
+- **前端請求一定會結束**：出貨單、庫存異動、寄賣代發與沖銷共用請求工具，逾時、Proxy 502／504 非 JSON 回應或網路中斷都會顯示訊息並解除鎖定。
+- **MCP 經銷出貨單工具**：新增 `list_shipments`、`get_shipment`（`inventory:read`）及 `save_shipment_draft`、`dispatch_shipment`、`update_shipment_freight`、`delete_shipment_draft`、`render_shipment_sheet`（`inventory:write`、Staff／Admin，預覽後以 confirmationToken 確認）。草稿預覽與網頁儲存共用同一套計價規則；預覽後草稿被修改或價格變動時需重新預覽。沿用既有 Scope，已授權連線不需重新授權。
+- **回歸驗證**：新增出貨鎖定、前端請求、批次異動及 MCP 出貨單的單元與 PostgreSQL 整合測試，MCP／API 對齊檢查涵蓋出貨單與運費欄位。正式 Google Sheets 出貨表與瀏覽器操作仍需於部署後驗收。
+
+相關變更：[出貨與庫存異動卡住修正 PR #108](https://github.com/richard880502/neverland-erp/pull/108) · [MCP 出貨單工具 PR #109](https://github.com/richard880502/neverland-erp/pull/109) · [完整差異](https://github.com/richard880502/neverland-erp/compare/v3.3.0...main)。
+
+**部署**：本版沒有新的 Prisma migration。發版仍須通過 `main` 的 CI、安全性、Docker、CodeQL 與 Coolify 檢查。
 
 ## v3.3.0 — 經銷出貨單、運費拆分請款與庫存效能改善
 
