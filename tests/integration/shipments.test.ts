@@ -3,7 +3,7 @@ import test from "node:test";
 import { prisma } from "../../lib/prisma";
 import { saveShipment, dispatchShipment, deleteShipmentDraft, updateShipmentFreight } from "../../lib/services/shipments";
 import { createBillingStatement, previewBillingStatement, voidBillingStatement } from "../../lib/services/billing";
-import { createInventoryMovement } from "../../lib/services/movements";
+import { createInventoryMovement, serializableTransaction } from "../../lib/services/movements";
 
 const email = "shipment-test@example.com";
 const skuPrefix = "SHIPMENT-TEST-";
@@ -25,6 +25,20 @@ async function cleanup() {
 }
 test.before(cleanup);
 test.after(async () => { await cleanup(); await prisma.$disconnect(); });
+
+test("retries a serialization failure from a raw query", async () => {
+  let attempts = 0;
+  const result = await serializableTransaction(async (tx) => {
+    attempts += 1;
+    if (attempts === 1) {
+      await tx.$executeRaw`DO $$ BEGIN RAISE SQLSTATE '40001' USING MESSAGE = 'serialization failure'; END $$`;
+    }
+    return tx.$queryRaw`SELECT 1 AS value`;
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(result, [{ value: 1 }]);
+});
+
 test("drafts do not change stock, dispatch is atomic and idempotent on a consignment dealer", async () => {
   const user = await prisma.user.create({ data: { email, name: "Shipment Test", passwordHash: "unused", role: "ADMIN" } });
   const actor = { userId: user.id, role: user.role };

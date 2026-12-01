@@ -70,20 +70,23 @@ function assertCanWrite(actor: MovementActor) {
   if (actor.role !== "ADMIN" && actor.role !== "STAFF") throw new Error("FORBIDDEN");
 }
 
-/** Prisma's PG driver adapter may surface SQLSTATE 40001 as a
- * DriverAdapterError/TransactionWriteConflict rather than Prisma P2034. */
+/** Prisma can wrap SQLSTATE 40001 as P2010 for raw queries or expose it directly through the driver adapter. */
 function isRetryableSerializableError(error: unknown) {
   if (typeof error !== "object" || error === null) return false;
+  type AdapterCause = { originalCode?: unknown; kind?: unknown };
   const failure = error as {
     code?: unknown;
     kind?: unknown;
-    cause?: { originalCode?: unknown; kind?: unknown };
+    meta?: { code?: unknown; driverAdapterError?: { cause?: AdapterCause } };
+    cause?: AdapterCause;
   };
+  const cause = failure.cause ?? failure.meta?.driverAdapterError?.cause;
   return failure.code === "P2034"
+    || (failure.code === "P2010" && failure.meta?.code === "40001")
     || failure.code === "40001"
     || failure.kind === "TransactionWriteConflict"
-    || failure.cause?.originalCode === "40001"
-    || failure.cause?.kind === "TransactionWriteConflict";
+    || cause?.originalCode === "40001"
+    || cause?.kind === "TransactionWriteConflict";
 }
 
 export async function serializableTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
