@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getGoogleSheetsApiClient } from "@/lib/google-sheet-source";
+import { findDocumentTemplate, getDocumentSheetSetting, type TemplateReference } from "@/lib/document-sheet-settings";
 
 const DEFAULT_BILLING_SPREADSHEET_ID = "1FTvHytDhqSqsDIY_2VnEmDXYNBuSujSgBIrHpa4c4WU";
 const DEFAULT_TEMPLATE_SHEET_NAME = "範本";
@@ -24,11 +25,48 @@ function numberLabel(value: number) {
   return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
 }
 
-function getConfig() {
+function defaultBillingSheetConfig() {
   return {
     spreadsheetId: process.env.GOOGLE_BILLING_SHEET_ID || DEFAULT_BILLING_SPREADSHEET_ID,
     templateSheetName: process.env.GOOGLE_BILLING_TEMPLATE_SHEET_NAME || DEFAULT_TEMPLATE_SHEET_NAME,
   };
+}
+
+export async function getBillingSheetConfig() {
+  const setting = await getDocumentSheetSetting("billing");
+  return setting
+    ? { spreadsheetId: setting.spreadsheetId, templateSheetName: setting.templateTab }
+    : defaultBillingSheetConfig();
+}
+
+export async function validateBillingTemplate(spreadsheetId: string, reference: TemplateReference) {
+  const sheets = getGoogleSheetsApiClient(true);
+  const metadata = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))",
+  });
+  const template = findDocumentTemplate((metadata.data.sheets ?? []).flatMap(({ properties }) => properties ? [properties] : []), reference);
+  if (!template?.title || template.sheetId == null) throw new Error("找不到指定的請款公版頁籤，請確認連結或頁籤名稱");
+  if ((template.gridProperties?.rowCount ?? 0) < BASE_PAYMENT_ROW + 4 || (template.gridProperties?.columnCount ?? 0) < 9) {
+    throw new Error("請款公版須包含第 33 列和 I 欄");
+  }
+  return template.title;
+}
+
+async function getStatementSheetConfig(statementId: string) {
+  const log = await prisma.auditLog.findFirst({
+    where: { entityId: statementId, entityType: "BillingStatement", action: "BILLING_GOOGLE_SHEET_CREATED" },
+    orderBy: { createdAt: "desc" },
+    select: { metadata: true },
+  });
+  const metadata = log?.metadata;
+  if (metadata && typeof metadata === "object" && !Array.isArray(metadata) && typeof metadata.spreadsheetId === "string") {
+    return {
+      spreadsheetId: metadata.spreadsheetId,
+      templateSheetName: typeof metadata.templateSheetName === "string" ? metadata.templateSheetName : defaultBillingSheetConfig().templateSheetName,
+    };
+  }
+  return getBillingSheetConfig();
 }
 
 export async function openBillingGoogleSheet(statementId: string, actorUserId: string) {
@@ -41,7 +79,7 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
   });
   if (!statement) throw new Error("找不到請款單");
 
-  const { spreadsheetId, templateSheetName } = getConfig();
+  const { spreadsheetId, templateSheetName } = await getStatementSheetConfig(statement.id);
   const sheets = getGoogleSheetsApiClient(true);
   const metadata = await sheets.spreadsheets.get({
     spreadsheetId,
@@ -218,6 +256,7 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
         metadata: {
           statementNo: statement.statementNo,
           spreadsheetId,
+          templateSheetName,
           sheetId: createdSheetId,
           sheetName: targetSheetName,
         },
@@ -239,7 +278,7 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
     }
     const status = (error as { code?: number })?.code;
     if (status === 403) {
-      throw new Error("Google 請款單沒有寫入權限；請把 Neverland請款單 分享給目前 ERP 的 Service Account 並設為編輯者");
+      throw new Error("Google 請款單沒有寫入權限，請授予 ERP 的 Google 服務帳號編輯權限");
     }
     throw error;
   }
