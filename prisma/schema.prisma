@@ -535,6 +535,13 @@ model DocumentSheetSetting {
   updatedAt     DateTime @updatedAt
 }
 
+enum ShipmentSheetJobStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
 model Shipment {
   id String @id @default(cuid())
   channelId String
@@ -555,10 +562,17 @@ model Shipment {
   sheetTabId Int?
   sheetTabName String?
   sheetUrl String?
+  sheetJobId String? @unique
+  sheetJobStatus ShipmentSheetJobStatus?
+  sheetJobRequestedAt DateTime?
+  sheetJobActorId String?
+  sheetJobLeaseUntil DateTime?
+  sheetJobError String?
   lines ShipmentLine[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([channelId, createdAt])
+  @@index([sheetJobStatus, sheetJobRequestedAt])
 }
 
 model ShipmentLine {

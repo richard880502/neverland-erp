@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { deltas } from "@/lib/inventory";
-import { renderShipmentSheet } from "@/lib/shipment-google-sheet";
+import { enqueueShipmentSheet, shipmentSheetJobView } from "@/lib/shipment-sheet-queue";
 import { getDocumentSheetSetting } from "@/lib/document-sheet-settings";
 import {
   deleteShipmentDraft,
@@ -108,6 +108,7 @@ function shipmentView(shipment: ShipmentRow, claimed: boolean, includeLines = tr
     freight: freightView(shipment),
     freightClaimed: claimed,
     sheetUrl: shipment.sheetUrl,
+    sheetJob: shipmentSheetJobView(shipment),
     skuCount: shipment.lines.length,
     quantity,
     tradeTotal,
@@ -334,7 +335,7 @@ const shipmentTools: Tool[] = [
   }),
   tool({
     name: "render_shipment_sheet",
-    description: "為出貨單建立或更新 Google 試算表出貨表頁籤（依管理員設定的出貨公版）。第一次只回傳 preview；確認後才會呼叫 Google Sheets。",
+    description: "為出貨單建立或更新 Google 試算表出貨表頁籤（依管理員設定的出貨公版）。第一次只回傳 preview；確認後排入背景任務並回傳 jobId/status，不代表已完成。用 get_shipment 查詢 sheetJob 與連結。",
     inputSchema: { type: "object", required: ["shipment"], properties: { shipment: shipmentProperty, confirmationToken: confirmationProperty } },
     annotations: { readOnlyHint: false, idempotentHint: true, destructiveHint: false },
     scope: "inventory:write",
@@ -351,9 +352,9 @@ const shipmentTools: Tool[] = [
         });
       }
       await consumeMcpAction("render_shipment_sheet", input.confirmationToken, payload, auth);
-      const result = await renderShipmentSheet(shipment.id, auth.userId);
-      await writeAudit(auth, "MCP_SHIPMENT_SHEET_RENDERED", shipment.id, { url: result.url });
-      return { committed: true, ...result };
+      const result = await enqueueShipmentSheet(shipment.id, auth.userId, shipment.updatedAt);
+      await writeAudit(auth, "MCP_SHIPMENT_SHEET_QUEUED", shipment.id, { jobId: result.jobId });
+      return { committed: true, queued: true, ...result };
     },
   }),
 ];

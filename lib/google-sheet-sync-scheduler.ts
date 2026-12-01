@@ -1,6 +1,7 @@
 import { getGoogleSheetConnectionSetting, getGoogleSheetSyncConfig } from "@/lib/google-sheet-source";
 import { processGoogleSheetMovementQueue } from "@/lib/google-sheet-movement-queue";
 import { enqueueGoogleSheetProductBackfill, processGoogleSheetProductQueue } from "@/lib/google-sheet-product-queue";
+import { processShipmentSheetQueue } from "@/lib/shipment-sheet-queue";
 
 const globalScheduler = globalThis as unknown as { googleSheetSchedulerStarted?: boolean };
 
@@ -29,11 +30,24 @@ export function startGoogleSheetSyncScheduler() {
   if (globalScheduler.googleSheetSchedulerStarted) return;
   globalScheduler.googleSheetSchedulerStarted = true;
 
-  const check = () => {
-    runGoogleSheetSyncIfDue().catch((error) => {
-      console.error("[google-sheet-sync] scheduled run failed", error);
-    });
+  let syncing = false;
+  const check = async () => {
+    if (syncing) return;
+    syncing = true;
+    try { await runGoogleSheetSyncIfDue(); }
+    catch (error) { console.error("[google-sheet-sync] scheduled run failed", error); }
+    finally { syncing = false; }
   };
+  let rendering = false;
+  const checkShipment = async () => {
+    if (rendering) return;
+    rendering = true;
+    try { await processShipmentSheetQueue(); }
+    catch (error) { console.error("[shipment-sheet-queue] scheduler failed", error); }
+    finally { rendering = false; }
+  };
+  const shipmentTimer = setInterval(checkShipment, 5000);
+  shipmentTimer.unref();
   const initial = setTimeout(check, 10_000);
   const timer = setInterval(check, 60_000);
   initial.unref();

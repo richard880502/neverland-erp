@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getInventoryRows } from "@/lib/data";
 import { ShipmentManager } from "@/components/ShipmentManager";
 import { getDocumentSheetSetting } from "@/lib/document-sheet-settings";
+import { shipmentSheetJobView } from "@/lib/shipment-sheet-queue";
 
 const taipeiDate = (value: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
 const num = (value: unknown) => (value == null ? null : Number(value));
@@ -35,7 +36,7 @@ export default async function ShipmentsPage() {
       recipient: s.recipient ?? "", contactPhone: s.contactPhone ?? "", address: s.address ?? "", note: s.note ?? "", shippingMethod: s.shippingMethod ?? "",
       freight: s.freightActual != null && s.freightPaid != null && s.freightRecoverable != null ? { actual: Number(s.freightActual), paid: Number(s.freightPaid), recoverable: Number(s.freightRecoverable) } : null,
       freightClaimed: claimed.has(`SHIPMENT:${s.id}`),
-      sheetUrl: s.sheetUrl,
+      sheetUrl: s.sheetUrl, sheetJob: shipmentSheetJobView(s),
       lines: s.lines.map((l) => ({ productId: l.productId, sku: l.sku, name: l.name, size: l.size, quantity: l.quantity, retailPrice: Number(l.retailPrice), tradePrice: Number(l.tradePrice) })),
     }))} />;
 }
