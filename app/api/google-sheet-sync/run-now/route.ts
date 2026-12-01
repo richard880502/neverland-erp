@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { assertSameOrigin, authErrorResponse, requireApiUser } from "@/lib/auth";
 import { processGoogleSheetMovementQueue } from "@/lib/google-sheet-movement-queue";
-import { enqueueGoogleSheetProductBackfill, processGoogleSheetProductQueue, retryGoogleSheetProductQueue } from "@/lib/google-sheet-product-queue";
+import { enqueueGoogleSheetProductBackfill, retryGoogleSheetProductQueue } from "@/lib/google-sheet-product-queue";
 
 export async function POST(request: Request) {
   try {
@@ -11,10 +11,8 @@ export async function POST(request: Request) {
       enqueueGoogleSheetProductBackfill(),
       retryGoogleSheetProductQueue(),
     ]);
-    const [productQueue, movementQueue] = await Promise.all([
-      processGoogleSheetProductQueue(),
-      processGoogleSheetMovementQueue(),
-    ]);
+    const movementQueue = await processGoogleSheetMovementQueue();
+    const productQueue = movementQueue.productQueue;
     return NextResponse.json({ productQueue: { ...productQueue, backfilledProducts, retriedProducts: retriedProducts.count }, movementQueue });
   } catch (error) {
     const authError = authErrorResponse(error);
