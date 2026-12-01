@@ -383,6 +383,26 @@ summary:focus-visible {
 }
 .input,
 .select { height: 38px; padding: 0 11px; }
+:is(select.select, select.compact-select, .dashboard-filter-panel select, .inventory-select select):not([multiple], [size]) {
+  --select-chevron: var(--ui-fg-subtle);
+  appearance: none;
+  padding-inline-end: 33px;
+  background-image:
+    linear-gradient(45deg, transparent 41%, var(--select-chevron) 42% 59%, transparent 60%),
+    linear-gradient(-45deg, transparent 41%, var(--select-chevron) 42% 59%, transparent 60%);
+  background-position: right 19px center, right 13px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+:is(select.select, select.compact-select, .dashboard-filter-panel select, .inventory-select select):disabled {
+  --select-chevron: var(--ui-fg-disabled);
+}
+@media (forced-colors: active) {
+  :is(select.select, select.compact-select, .dashboard-filter-panel select, .inventory-select select):not([multiple], [size]) {
+    appearance: auto;
+    background-image: none;
+  }
+}
 .textarea { min-height: 96px; padding: 9px 11px; resize: vertical; }
 .input::placeholder,
 .textarea::placeholder { color: var(--ui-fg-disabled); }
@@ -399,7 +419,7 @@ summary:focus-visible {
 }
 .input:disabled,
 .select:disabled,
-.textarea:disabled { background: var(--ui-bg-component); color: var(--ui-fg-disabled); }
+.textarea:disabled { background-color: var(--ui-bg-component); color: var(--ui-fg-disabled); }
 
 .btn {
   min-height: 32px;
@@ -496,6 +516,13 @@ summary:focus-visible {
   color: var(--ui-fg-danger);
   font-size: 12px;
 }
+.field-error {
+  margin: 0;
+  color: var(--ui-fg-danger);
+  font-size: 12px;
+  line-height: 16px;
+}
+.select[aria-invalid="true"] { border-color: var(--ui-border-danger); }
 .success-message {
   margin-bottom: 16px;
   padding: 10px 12px;

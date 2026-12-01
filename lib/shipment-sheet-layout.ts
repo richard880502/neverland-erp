@@ -18,6 +18,18 @@ function dateLabel(date: Date | null) {
   return date ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(date).replaceAll("-", "/") : "";
 }
 
+export function shipmentSheetTitle(channelName: string, plannedDate: Date | null, occupiedTitles: string[]) {
+  const channel = channelName.replace(/[\\/:?*[\]\p{Cc}]+/gu, "-").trim() || "店家";
+  const date = dateLabel(plannedDate).replaceAll("/", "-") || "日期未定";
+  const occupied = new Set(occupiedTitles.map((title) => title.toLowerCase()));
+  for (let index = 1; ; index += 1) {
+    const suffix = index === 1 ? `_${date}` : `_${date}-${String(index).padStart(2, "0")}`;
+    const prefix = channel.slice(0, 100 - suffix.length).replace(/[\uD800-\uDBFF]$/u, "");
+    const title = prefix + suffix;
+    if (!occupied.has(title.toLowerCase())) return title;
+  }
+}
+
 export function planShipmentSheet(shipment: Shipment, sheetId: number, previousItemRows: number) {
   const groups = new Map<string, { name: string; retail: number; trade: number; quantities: Map<string, number> }>();
   for (const line of shipment.lines) {

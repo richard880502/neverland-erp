@@ -112,6 +112,7 @@ export function MovementManager({ products, channels, movements, filters, canWri
   const router = useRouter();
   const [fulfillmentMessage, setFulfillmentMessage] = useState("");
   const [fulfillmentLoading, setFulfillmentLoading] = useState(false);
+  const [invalidFulfillmentSelect, setInvalidFulfillmentSelect] = useState<string | null>(null);
   const [fulfillmentResetToken, setFulfillmentResetToken] = useState(0);
   const today = new Date().toLocaleDateString("en-CA");
   const consignmentChannels = channels.filter((channel) => channel.type === "CONSIGNMENT");
@@ -149,6 +150,7 @@ export function MovementManager({ products, channels, movements, filters, canWri
 
   async function submitFulfillment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setInvalidFulfillmentSelect(null);
     setFulfillmentMessage("");
     setFulfillmentLoading(true);
     const formElement = event.currentTarget;
@@ -189,12 +191,42 @@ export function MovementManager({ products, channels, movements, filters, canWri
     {canWrite && <MovementBatchEntry products={products} channels={channels} />}
 
     {canWrite && <details className="panel drawer"><summary><span className="btn btn-primary"><Minus size={16} />寄賣代發</span></summary>
-      {fulfillmentMessage && <div className="form-error" style={{ background: "#fff8df", color: "#786b3d", borderColor: "#d3bd69" }}>{fulfillmentMessage}</div>}
-      <form className="form-grid" onSubmit={submitFulfillment}>
+      {fulfillmentMessage && <div className="movement-feedback" role="status">{fulfillmentMessage}</div>}
+      <form className="form-grid" onSubmit={submitFulfillment} onInvalid={(event) => {
+        const control = event.currentTarget.querySelector(":invalid");
+        if (!(control instanceof HTMLSelectElement) || !control.validity.valueMissing) return;
+        event.preventDefault();
+        if (event.target !== control) return;
+        setInvalidFulfillmentSelect(control.id);
+        control.focus();
+      }} onChange={(event) => {
+        const control = event.target;
+        if (control instanceof HTMLSelectElement && control.id === invalidFulfillmentSelect) {
+          setInvalidFulfillmentSelect(null);
+        }
+      }}>
         <div className="field"><label htmlFor="fulfillment-date">日期</label><input className="input" id="fulfillment-date" name="occurredAt" type="date" defaultValue={today} required /></div>
         <ProductPicker key={`fulfillment-${fulfillmentResetToken}`} products={products} name="productId" />
-        <div className="field"><label htmlFor="source-channel">寄賣來源</label><select className="select" id="source-channel" name="sourceChannelId" required><option value="">請選擇寄賣經銷</option>{consignmentChannels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}</select></div>
-        <div className="field"><label htmlFor="sales-channel">銷售歸屬</label><select className="select" id="sales-channel" name="salesChannelId" required><option value="">請選擇直營通路</option>{directChannels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}</select></div>
+        <div className="field">
+          <label htmlFor="source-channel">寄賣來源</label>
+          <select className="select" id="source-channel" name="sourceChannelId" required
+            aria-invalid={invalidFulfillmentSelect === "source-channel" || undefined}
+            aria-describedby={invalidFulfillmentSelect === "source-channel" ? "source-channel-error" : undefined}>
+            <option value="">請選擇寄賣經銷</option>
+            {consignmentChannels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
+          </select>
+          {invalidFulfillmentSelect === "source-channel" && <p id="source-channel-error" className="field-error" role="alert">請選擇寄賣來源。</p>}
+        </div>
+        <div className="field">
+          <label htmlFor="sales-channel">銷售歸屬</label>
+          <select className="select" id="sales-channel" name="salesChannelId" required
+            aria-invalid={invalidFulfillmentSelect === "sales-channel" || undefined}
+            aria-describedby={invalidFulfillmentSelect === "sales-channel" ? "sales-channel-error" : undefined}>
+            <option value="">請選擇直營通路</option>
+            {directChannels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
+          </select>
+          {invalidFulfillmentSelect === "sales-channel" && <p id="sales-channel-error" className="field-error" role="alert">請選擇銷售歸屬。</p>}
+        </div>
         <div className="field"><label htmlFor="fulfillment-quantity">數量</label><input className="input" id="fulfillment-quantity" name="quantity" type="number" min="1" defaultValue="1" required /></div>
         <div className="field"><label htmlFor="fulfillment-price">成交單價</label><input className="input" id="fulfillment-price" name="unitPrice" type="number" min="0" step="1" required /></div>
         <div className="field"><label htmlFor="fulfillment-reference">單號</label><input className="input" id="fulfillment-reference" name="referenceNo" placeholder="選填；連續輸入時會保留" /></div>
@@ -218,9 +250,9 @@ export function MovementManager({ products, channels, movements, filters, canWri
       </div>
     </div>
 
-    <div className="panel table-panel"><div className="table-wrap"><table>
+    <div className="panel table-panel movement-history"><div className="table-wrap"><table>
       <thead><tr><th>日期</th><th>事件</th><th>SKU</th><th>商品</th><th>通路</th><th className="number">數量</th><th className="number">成交／參考單價</th><th>物流 / 運費</th><th>單號／備註</th><th>建立者</th><th></th></tr></thead>
-      <tbody>{movements.length ? movements.map((movement) => <Fragment key={movement.id}><tr style={{ background: movement.reversedAt ? "var(--surface-muted, #f5f5f5)" : undefined }}>
+      <tbody>{movements.length ? movements.map((movement) => <Fragment key={movement.id}><tr className={movement.reversedAt ? "movement-reversed" : undefined}>
         <td>{new Date(movement.occurredAt).toLocaleDateString("zh-TW")}</td><td><span className="badge">{movement.reversedAt ? "已沖銷 · " : ""}{movementLabels[movement.type]}</span></td>
         <td className="sku">{movement.product.sku}</td><td>{movement.product.name} {movement.product.size ?? ""}</td><td>{movement.channel?.name ?? (movement.type === "RECEIVE" ? "倉庫" : "未指定")}</td>
         <td className="number"><strong>{movement.quantity}</strong></td><td className="number">{movement.unitPrice != null
@@ -232,9 +264,9 @@ export function MovementManager({ products, channels, movements, filters, canWri
         <td>{[movement.referenceNo, movement.note].filter(Boolean).join(" · ") || "—"}</td><td>{movement.createdBy}</td>
         <td>{canWrite && !movement.reversedAt && <button className="btn btn-danger" onClick={() => reverse(movement.id)} title="沖銷"><RotateCcw size={15} /></button>}</td>
       </tr>
-      {movement.reversedAt && <tr style={{ background: "var(--surface-muted, #f5f5f5)" }}><td colSpan={11} style={{ paddingTop: 0 }}>
+      {movement.reversedAt && <tr className="movement-reversed movement-reversal-detail"><td colSpan={11}>
         {movement.reversal ? <details>
-          <summary style={{ cursor: "pointer" }}>查看沖銷紀錄 · 淨數量 {movement.quantity + movement.reversal.quantity}</summary>
+          <summary>查看沖銷紀錄 · 淨數量 {movement.quantity + movement.reversal.quantity}</summary>
           <div style={{ padding: "12px 16px", display: "grid", gap: 6 }}>
             <strong>↳ 沖銷紀錄 · {movementLabels[movement.type]} · 數量 {movement.reversal.quantity}</strong>
             <span>異動日期：{new Date(movement.reversal.occurredAt).toLocaleDateString("zh-TW")} · 沖銷建立時間：{new Date(movement.reversal.createdAt).toLocaleString("zh-TW")}</span>

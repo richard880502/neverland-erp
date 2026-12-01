@@ -1,8 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planShipmentSheet } from "../lib/shipment-sheet-layout";
+import { planShipmentSheet, shipmentSheetTitle } from "../lib/shipment-sheet-layout";
 
 type Shipment = Parameters<typeof planShipmentSheet>[0];
+
+test("shipment titles use the store and planned date in Taipei", () => {
+  const date = new Date("2026-11-30T16:00:00.000Z");
+  assert.equal(shipmentSheetTitle("Chambers", date, []), "Chambers_2026-12-01");
+  assert.equal(shipmentSheetTitle("Chambers", date, ["chambers_2026-12-01", "Chambers_2026-12-01-02"]), "Chambers_2026-12-01-03");
+  assert.equal(shipmentSheetTitle(" 台北/西區 ", null, []), "台北-西區_日期未定");
+});
+
+test("long store names keep the complete date and sequence within the tab length limit", () => {
+  const name = "台".repeat(85) + "😀".repeat(20);
+  const date = new Date("2026-12-01T05:00:00.000Z");
+  const first = shipmentSheetTitle(name, date, []);
+  const second = shipmentSheetTitle(name, date, [first]);
+  assert.ok(first.length <= 100 && second.length <= 100);
+  assert.match(first, /_2026-12-01$/);
+  assert.match(second, /_2026-12-01-02$/);
+  assert.ok(first.isWellFormed() && second.isWellFormed());
+});
 
 function shipment(lines: { name: string; size: string; quantity: number }[]) {
   return {
