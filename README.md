@@ -1,12 +1,26 @@
 # Neverland ERP
 
-Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ERP，涵蓋商品／庫存、銷售分析、財務與請款、Google Sheets 同步，以及可透過 ChatGPT／Codex 操作的 Remote MCP。
+Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ERP，涵蓋商品／庫存、銷售分析、財務與請款、經銷出貨、Google Sheets 同步，以及可透過 ChatGPT／Codex 操作的 Remote MCP。
 
-資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與請款文件的線上編輯，不作為正式帳本。
+資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.2.0** · **準備發布：v3.2.1**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **最新已發布版本：v3.2.1** · **準備發布：v3.3.0**（完成 CI 後，透過 GitHub Actions 手動發布）
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.3.0 — 經銷出貨單、運費拆分請款與庫存效能改善
+
+- **經銷出貨單**：新增草稿、品項／尺寸選擇、Google Sheets 出貨表與確認出貨流程。草稿及產生試算表均不影響庫存；確認出貨以單一資料庫交易寫入全部寄賣／買斷異動，庫存不足時整單回滾，重複確認不會重複扣庫。首批買斷預帶售價 50%，寄賣依通路結算比例，價格快照供後續請款使用。
+- **運費拆分與補登**：分別記錄實際運費、Neverland 實付及向通路回收金額；同一物流群組只建立一筆實付財務支出，應收運費透過唯一請款紀錄避免重複請款。運費可待確認後補登，不自動套用通路預設；已請款的運費須先作廢請款單才能修改。
+- **寄賣／買斷請款與 MCP 對齊**：寄賣通路的首批買斷可獨立結算，請款沿用出貨價格快照並帶入未回收運費；批次庫存異動支援部分分攤，MCP 異動工具同步支援 `shippingActual`、`shippingPaid`、`shippingRecoverable`，保留權限與預覽／確認機制。
+- **Google Sheets 公版設定**：管理員可於「試算表公版」分別設定出貨單及請款單的工作簿與公版頁籤，支援從連結辨識頁籤 ID；兩種文件共用工作簿讀取、頁籤複製與連結組裝流程，保留各自版型與既有文件連結。新出貨頁籤採 `店家_預計出貨日` 命名（例如 `Chambers_2026-12-01`），同名加上 `-02`、`-03`，未填日期顯示「日期未定」。
+- **庫存效能與導覽回饋**：由 PostgreSQL 依商品、通路與異動類型彙總庫存，同次頁面渲染共用登入驗證結果；側欄切頁顯示進度及載入提示，新增 ERP 各模組分段計時（`ERP_TIMING_LOG_ALL=true`）。PR #104 的本機 50,000 筆模擬異動測試中，庫存讀取中位數由 222 ms 降至 41 ms；正式站效能仍需實測。
+- **介面與穩定性**：修正沖銷列、展開明細、補登運費的深淺色主題，以及下拉選單箭頭與欄位驗證回饋；補強 PostgreSQL 序列化衝突重試與出貨頁籤命名競爭／重試處理，修補 `cross-spawn`。
+- **依賴與回歸驗證**：更新 Google APIs 至 190.0.0、Next.js 至 16.4.6、AWS SDK、Lucide、Recharts、ESLint 與 GitHub Actions token 工具。新增出貨／運費請款、庫存彙總及試算表版面測試；PR #106 回報 57 項單元測試、14 項 PostgreSQL 整合測試、TypeScript、ESLint 與正式建置通過，Google API 流程以模擬方式驗證。正式 Google Sheets 服務帳號與本版最終 CI 仍需驗收。
+
+相關變更：[經銷出貨單 PR #103](https://github.com/richard880502/neverland-erp/pull/103) · [效能與導覽 PR #104](https://github.com/richard880502/neverland-erp/pull/104) · [工作目錄清理 PR #105](https://github.com/richard880502/neverland-erp/pull/105) · [出貨頁籤與表單修正 PR #106](https://github.com/richard880502/neverland-erp/pull/106) · [完整差異](https://github.com/richard880502/neverland-erp/compare/v3.2.1...main)。
+
+**部署與遷移**：本版新增 `202611270001_shipping_notes`、`202612010001_shipment_sheet_setting` 兩筆 Prisma migration。正式部署前請備份 PostgreSQL，並確認 `npx prisma migrate deploy` 成功（Docker 啟動流程已包含此步驟）。使用出貨／請款公版前，請確認 Google Service Account 具有對應工作簿的編輯權限。詳見 [試算表公版](docs/shipment-sheet-template.md) 與 [運費代墊模式](docs/shipping-reimbursement.md)。發版仍須通過 `main` 的 CI、安全性、Docker、CodeQL 與 Coolify 檢查。
 
 ## v3.2.1 — Cloudflare 訪客 IP 修正與建置流程改善
 
@@ -54,10 +68,11 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 | 模組 | 功能 |
 | --- | --- |
 | **商品與庫存** | SKU、尺寸、價格、圖片；總倉／各通路庫存；進出貨、寄賣、退貨、盤點調整與沖銷；負庫存防護及稽核紀錄。 |
+| **經銷出貨單** | 草稿、Google Sheets 出貨表、確認出貨後原子扣庫、價格快照、運費拆分及出貨後補登。 |
 | **銷售分析** | 銷售額、銷量、通路佔比、熱銷商品與低庫存指標。 |
 | **財務管理** | 收入、費用、分類、付款與對帳狀態、發票資料、Excel 匯入，以及符合條件的物流支出自動同步。 |
-| **請款管理** | 寄賣／買斷請款快照、稅額與運費計算、收款／作廢紀錄；由既有 Google Sheet 公版建立請款頁籤並保留人工修改。 |
-| **Google Sheets** | 商品／庫存異動同步佇列、重試與歷史紀錄；ERP 資料和 Sheet 文件權責分離。 |
+| **請款管理** | 寄賣／買斷請款快照、稅額與運費計算、收款／作廢紀錄；首批買斷獨立結算、未回收運費防重複請款；由 Google Sheet 公版建立請款頁籤並保留人工修改。 |
+| **Google Sheets** | 商品／庫存異動同步佇列、重試與歷史紀錄；出貨／請款公版設定與頁籤產生；ERP 資料和 Sheet 文件權責分離。 |
 | **Remote MCP** | 透過 OAuth 2.1 授權 Agent 查詢或異動庫存、請款與財務；高風險寫入採預覽／確認流程，沿用 ERP 權限與業務驗證。 |
 | **安全與帳號** | 角色權限、雙重驗證（TOTP）、登入與連線撤銷、操作稽核。 |
 
@@ -115,12 +130,14 @@ npm run build
 
 PR 的 GitHub Actions CI 同時執行相依性安全檢查與 Docker 建置／健康檢查；正式部署由 Coolify 工作流程追蹤。財務 Excel 匯入的 Python parser 也保留靜態檢查。
 
-**v3.2.1 發版方式**：當 `main` 的 CI、安全性、Docker 及 Coolify 檢查通過後，在 GitHub **Actions → Publish release → Run workflow** 選擇 `main`，輸入 `v3.2.1`。工作流程會核對 `package.json`、`package-lock.json`、README 的版本說明及必要檢查，再建立 Git Tag／GitHub Release；**合併或部署不會自動發布 Release**。
+**v3.3.0 發版方式**：當 `main` 的 CI、安全性、Docker 及 Coolify 檢查通過後，在 GitHub **Actions → Publish release → Run workflow** 選擇 `main`，輸入 `v3.3.0`。工作流程會核對 `package.json`、`package-lock.json`、README 的版本說明及必要檢查，再建立 Git Tag／GitHub Release；**合併或部署不會自動發布 Release**。
 
 ## 文件與歷史
 
-- [歷史版本與完整更新紀錄 — GitHub Releases](https://github.com/richard880502/neverland-erp/releases)（v3.2.0 及之前的版本）
+- [歷史版本與完整更新紀錄 — GitHub Releases](https://github.com/richard880502/neverland-erp/releases)（v3.2.1 及之前的版本）
 - [MCP / OAuth 設定與工具說明](docs/mcp-chatgpt-codex.md)
 - [MCP ↔ API 對齊測試規範](docs/mcp-api-parity.md)
+- [出貨單與請款單試算表公版](docs/shipment-sheet-template.md)
+- [運費代墊與實付／應收拆分](docs/shipping-reimbursement.md)
 - [財務模組技術文件](docs/finance/README.md)
 - [ERP 詳細維運參考](docs/operations-reference.md)
