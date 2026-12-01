@@ -24,10 +24,13 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
+COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/lib ./lib
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
+# Exercise the standalone worker entrypoint using only production dependencies.
+RUN DATABASE_URL=postgresql://check:check@localhost:5432/check npm run worker -- --check
 EXPOSE 3000
 CMD ["sh", "-c", "npx prisma migrate deploy --config=./prisma.config.ts && npm run db:seed && node server.js"]
