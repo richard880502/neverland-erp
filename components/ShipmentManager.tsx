@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ExternalLink, FileSpreadsheet, PackageCheck, Pencil, Plus, Trash2, Truck } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { REQUEST_TIMEOUT_MS, requestJson } from "@/lib/client-request";
 import { ShipmentProductPicker, type ShipmentKind, type ShipmentProduct, type ShipmentSelection } from "@/components/ShipmentProductPicker";
 
 type Channel = {
@@ -23,6 +24,8 @@ type FormState = {
 };
 
 const shippingMethods = ["7-11 店到店", "全家店到店", "郵局", "黑貓宅急便", "新竹物流", "Lalamove", "親送", "其他"];
+// Building a sheet makes several Google Sheets calls, each capped server-side.
+const SHEET_TIMEOUT_MS = 90_000;
 const emptyFreight: FreightDraft = { actual: "", paid: "", recoverable: "" };
 const emptyForm = (): FormState => ({ channelId: "", kind: "CONSIGNMENT", plannedDate: "", recipient: "", contactPhone: "", address: "", note: "", shippingMethod: "", freight: emptyFreight, lines: [] });
 const money = (value: number) => `NT$ ${new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 2 }).format(value)}`;
@@ -91,7 +94,9 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
   const [editing, setEditing] = useState<string | null>(null);
   const [freightEditing, setFreightEditing] = useState<{ id: string; value: FreightDraft } | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "ok"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Which request is in flight, e.g. "save" or "sheet:<id>"; buttons show progress only for their own action.
+  const [pending, setPending] = useState<string | null>(null);
+  const busy = pending !== null;
   const [filter, setFilter] = useState<"ALL" | "DRAFT" | "DISPATCHED">("ALL");
 
   const channel = channels.find((item) => item.id === form.channelId);
@@ -135,19 +140,18 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
 
   function resetForm() { setForm(emptyForm()); setEditing(null); }
 
-  async function call(url: string, init: RequestInit, success: string) {
-    setBusy(true); setMessage(null);
-    try {
-      const response = await fetch(url, { ...init, headers: { "content-type": "application/json" } });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error ?? "操作失敗");
-      setMessage({ tone: "ok", text: success });
-      router.refresh();
-      return result;
-    } catch (error) {
-      setMessage({ tone: "error", text: error instanceof Error ? error.message : "操作失敗" });
+  async function call(url: string, init: RequestInit, success: string, action: string, timeoutMs = REQUEST_TIMEOUT_MS) {
+    setPending(action); setMessage(null);
+    const result = await requestJson(url, init, { timeoutMs });
+    setPending(null);
+    if (!result.ok) {
+      setMessage({ tone: "error", text: result.timedOut ? "伺服器太久沒有回應，請稍後重試；結果可能已儲存，請先確認下方出貨紀錄。" : result.error });
+      if (result.timedOut) router.refresh();
       return null;
-    } finally { setBusy(false); }
+    }
+    setMessage({ tone: "ok", text: success });
+    router.refresh();
+    return result.data;
   }
 
   async function submit(event: React.FormEvent) {
@@ -159,7 +163,7 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
       freightActual: freightCheck.freight?.actual ?? null, freightPaid: freightCheck.freight?.paid ?? null, freightRecoverable: freightCheck.freight?.recoverable ?? null,
       lines: form.lines,
     };
-    const result = await call(editing ? `/api/shipments/${editing}` : "/api/shipments", { method: editing ? "PUT" : "POST", body: JSON.stringify(body) }, editing ? "草稿已更新；若已產生出貨表，請再按一次「更新出貨表」。" : "草稿已建立，庫存尚未變動。");
+    const result = await call(editing ? `/api/shipments/${editing}` : "/api/shipments", { method: editing ? "PUT" : "POST", body: JSON.stringify(body) }, editing ? "草稿已更新；若已產生出貨表，請再按一次「更新出貨表」。" : "草稿已建立，庫存尚未變動。", "save");
     if (result) resetForm();
   }
 
@@ -176,12 +180,12 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
   async function dispatch(shipment: Shipment) {
     const freightText = shipment.freight ? `運費：先付 ${money(shipment.freight.paid)}，向通路回收 ${money(shipment.freight.recoverable)}` : "運費：待確認（之後可補登）";
     if (!window.confirm(`確認 ${shipment.channel} 這張出貨單已實際寄出？\n會從總倉扣除 ${shipment.lines.reduce((sum, line) => sum + line.quantity, 0)} 件並建立${shipment.kind === "BUYOUT" ? "買斷" : "寄賣出貨"}異動。\n${freightText}`)) return;
-    await call(`/api/shipments/${shipment.id}/dispatch`, { method: "POST" }, "已確認出貨，庫存異動已建立。");
+    await call(`/api/shipments/${shipment.id}/dispatch`, { method: "POST" }, "已確認出貨，庫存異動已建立。", `dispatch:${shipment.id}`);
   }
 
   async function remove(shipment: Shipment) {
     if (!window.confirm(`刪除 ${shipment.channel} 的出貨草稿？${shipment.sheetUrl ? "\n已產生的 Google 試算表頁籤不會自動刪除，請自行移除。" : ""}`)) return;
-    await call(`/api/shipments/${shipment.id}`, { method: "DELETE" }, "草稿已刪除。");
+    await call(`/api/shipments/${shipment.id}`, { method: "DELETE" }, "草稿已刪除。", `delete:${shipment.id}`);
     if (editing === shipment.id) resetForm();
   }
 
@@ -189,7 +193,7 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
     if (!freightEditing) return;
     const { freight, error } = parseFreight(freightEditing.value);
     if (error) return setMessage({ tone: "error", text: error });
-    const result = await call(`/api/shipments/${freightEditing.id}/freight`, { method: "PUT", body: JSON.stringify({ freightActual: freight?.actual ?? null, freightPaid: freight?.paid ?? null, freightRecoverable: freight?.recoverable ?? null }) }, "運費已更新，財務支出與待請款運費已同步。");
+    const result = await call(`/api/shipments/${freightEditing.id}/freight`, { method: "PUT", body: JSON.stringify({ freightActual: freight?.actual ?? null, freightPaid: freight?.paid ?? null, freightRecoverable: freight?.recoverable ?? null }) }, "運費已更新，財務支出與待請款運費已同步。", `freight:${freightEditing.id}`);
     if (result) setFreightEditing(null);
   }
 
@@ -265,7 +269,7 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
           <div className="grand"><span>{form.kind === "BUYOUT" ? "買斷金額" : "寄賣價合計"}</span><strong>{money(totalTrade)}</strong></div>
         </div>
         <div className="shipment-actions">
-          <button className="btn btn-primary billing-create-button" type="submit" disabled={!canSave}>{busy ? "儲存中…" : editing ? "更新草稿" : "儲存草稿"}</button>
+          <button className="btn btn-primary billing-create-button" type="submit" disabled={!canSave}>{pending === "save" ? "儲存中…" : editing ? "更新草稿" : "儲存草稿"}</button>
           {editing && <button type="button" className="btn btn-secondary" onClick={resetForm}>取消編輯</button>}
         </div>
       </div>
@@ -304,11 +308,11 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
             <td>{shipment.dispatchedAt ? <>寄出 {new Date(shipment.dispatchedAt).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" })}</> : <>預計 {shipment.plannedDate || "—"}</>}</td>
             <td><span className={`badge ${shipment.status === "DISPATCHED" ? "green" : ""}`}>{shipment.status === "DRAFT" ? "草稿" : "已出貨"}</span></td>
             <td><div className="shipment-row-actions">
-              {canWrite && <button type="button" className="btn btn-secondary" disabled={busy || (!hasSheetSetting && !shipment.sheetUrl)} onClick={() => call(`/api/shipments/${shipment.id}/sheet`, { method: "POST" }, "出貨表已更新。")} title="建立或更新 Google 試算表出貨單"><FileSpreadsheet size={14} />{shipment.sheetUrl ? "更新出貨表" : "產生出貨表"}</button>}
+              {canWrite && <button type="button" className="btn btn-secondary" disabled={busy || (!hasSheetSetting && !shipment.sheetUrl)} onClick={() => call(`/api/shipments/${shipment.id}/sheet`, { method: "POST" }, "出貨表已更新。", `sheet:${shipment.id}`, SHEET_TIMEOUT_MS)} title="建立或更新 Google 試算表出貨單"><FileSpreadsheet size={14} />{pending === `sheet:${shipment.id}` ? "出貨表處理中…" : shipment.sheetUrl ? "更新出貨表" : "產生出貨表"}</button>}
               {shipment.sheetUrl && <a className="btn btn-secondary" href={shipment.sheetUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />開啟</a>}
               {canWrite && shipment.status === "DRAFT" && <>
                 <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => startEdit(shipment)}><Pencil size={14} />編輯</button>
-                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => dispatch(shipment)}><PackageCheck size={14} />確認出貨</button>
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => dispatch(shipment)}><PackageCheck size={14} />{pending === `dispatch:${shipment.id}` ? "出貨中…" : "確認出貨"}</button>
                 <button type="button" className="btn btn-danger" disabled={busy} onClick={() => remove(shipment)} title="刪除草稿"><Trash2 size={14} /></button>
               </>}
               {canWrite && shipment.status === "DISPATCHED" && !shipment.freightClaimed && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setFreightEditing(freightEditing?.id === shipment.id ? null : { id: shipment.id, value: freightToDraft(shipment.freight) })}><Truck size={14} />{shipment.freight ? "修改運費" : "補登運費"}</button>}
@@ -316,7 +320,7 @@ export function ShipmentManager({ channels, products, shipments, canWrite, hasSh
           </tr>,
           freightEditing?.id === shipment.id && <tr key={`${shipment.id}-freight`} className="shipment-freight-row"><td colSpan={8}>
             <FreightEditor value={freightEditing.value} disabled={busy} onChange={(value) => setFreightEditing({ id: shipment.id, value })} />
-            <div className="shipment-actions"><button type="button" className="btn btn-primary" disabled={busy} onClick={saveFreight}>儲存運費</button><button type="button" className="btn btn-secondary" onClick={() => setFreightEditing(null)}>取消</button></div>
+            <div className="shipment-actions"><button type="button" className="btn btn-primary" disabled={busy} onClick={saveFreight}>{pending === `freight:${shipment.id}` ? "儲存中…" : "儲存運費"}</button><button type="button" className="btn btn-secondary" onClick={() => setFreightEditing(null)}>取消</button></div>
           </td></tr>];
         })}</tbody>
       </table></div>{visible.length === 0 && <div className="billing-empty-row">目前沒有出貨單。</div>}</div>

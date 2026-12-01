@@ -36,7 +36,8 @@ function credentialsFromEnvironment() {
   return client_email && private_key ? { client_email, private_key } : null;
 }
 
-export function getGoogleSheetsApiClient(write = false) {
+/** `timeoutMs` caps each Sheets request and disables automatic retries, so a caller holding locks fails fast instead of hanging. */
+export function getGoogleSheetsApiClient(write = false, options: { timeoutMs?: number } = {}) {
   const credentials = credentialsFromEnvironment();
   if (!credentials) throw new Error("尚未設定 Google Service Account 憑證");
   const auth = new google.auth.GoogleAuth({
@@ -45,7 +46,9 @@ export function getGoogleSheetsApiClient(write = false) {
       ? "https://www.googleapis.com/auth/spreadsheets"
       : "https://www.googleapis.com/auth/spreadsheets.readonly"],
   });
-  return google.sheets({ version: "v4", auth });
+  return options.timeoutMs
+    ? google.sheets({ version: "v4", auth, timeout: options.timeoutMs, retry: false })
+    : google.sheets({ version: "v4", auth });
 }
 
 async function readLiveWorkbook(spreadsheetId: string): Promise<GoogleSheetWorkbook> {

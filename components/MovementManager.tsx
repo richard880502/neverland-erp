@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Minus, RotateCcw, Search, X } from "lucide-r
 import { PageHeader } from "@/components/ui/PageHeader";
 import { MovementBatchEntry } from "@/components/MovementBatchEntry";
 import { movementLabels } from "@/lib/inventory";
+import { requestJson } from "@/lib/client-request";
 import type { ChannelType, MovementType } from "@prisma/client";
 
 type Product = { id: string; sku: string; name: string; size: string | null; listPrice: number | null };
@@ -112,6 +113,7 @@ export function MovementManager({ products, channels, movements, filters, canWri
   const router = useRouter();
   const [fulfillmentMessage, setFulfillmentMessage] = useState("");
   const [fulfillmentLoading, setFulfillmentLoading] = useState(false);
+  const [reversingId, setReversingId] = useState<string | null>(null);
   const [invalidFulfillmentSelect, setInvalidFulfillmentSelect] = useState<string | null>(null);
   const [fulfillmentResetToken, setFulfillmentResetToken] = useState(0);
   const today = new Date().toLocaleDateString("en-CA");
@@ -162,10 +164,12 @@ export function MovementManager({ products, channels, movements, filters, canWri
       salesChannelId: String(form.get("salesChannelId") || ""),
       referenceNo: String(form.get("referenceNo") || ""),
     };
-    const response = await fetch("/api/movements/consignment-direct-fulfillment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.fromEntries(form)) });
-    const result = await response.json();
+    const result = await requestJson("/api/movements/consignment-direct-fulfillment", { method: "POST", body: JSON.stringify(Object.fromEntries(form)) }, { fallbackError: "寄賣代發失敗" });
     setFulfillmentLoading(false);
-    if (!response.ok) return setFulfillmentMessage(result.error ?? "寄賣代發失敗");
+    if (!result.ok) {
+      if (result.timedOut) router.refresh();
+      return setFulfillmentMessage(result.error);
+    }
     formElement.reset();
     setFormValue(formElement, "occurredAt", sticky.occurredAt);
     setFormValue(formElement, "sourceChannelId", sticky.sourceChannelId);
@@ -179,9 +183,10 @@ export function MovementManager({ products, channels, movements, filters, canWri
 
   async function reverse(id: string) {
     if (!confirm("確定要沖銷這筆異動？原始紀錄仍會保留；若同一批物流的所有異動都被沖銷，對應運費支出也會自動作廢。")) return;
-    const response = await fetch(`/api/movements/${id}/reverse`, { method: "POST" });
-    const result = await response.json();
-    if (!response.ok) return alert(result.error ?? "沖銷失敗");
+    setReversingId(id);
+    const result = await requestJson(`/api/movements/${id}/reverse`, { method: "POST" }, { fallbackError: "沖銷失敗" });
+    setReversingId(null);
+    if (!result.ok) alert(result.error);
     router.refresh();
   }
 
@@ -262,7 +267,7 @@ export function MovementManager({ products, channels, movements, filters, canWri
             : "—"}</td>
         <td>{movement.shippingMethod || movement.shippingFee != null ? <div style={{ display: "grid", gap: 3 }}><strong>{movement.shippingMethod ?? "物流"}{movement.shippingFee != null ? ` · NT$ ${movement.shippingFee.toLocaleString()}` : ""}</strong><small className="price-kind">{shippingPayerLabel(movement.shippingPayer)}{["COMPANY", "REIMBURSABLE"].includes(movement.shippingPayer ?? "") && (movement.shippingFee ?? 0) > 0 ? " · 已同步財務" : ""}</small></div> : "—"}</td>
         <td>{[movement.referenceNo, movement.note].filter(Boolean).join(" · ") || "—"}</td><td>{movement.createdBy}</td>
-        <td>{canWrite && !movement.reversedAt && <button className="btn btn-danger" onClick={() => reverse(movement.id)} title="沖銷"><RotateCcw size={15} /></button>}</td>
+        <td>{canWrite && !movement.reversedAt && <button className="btn btn-danger" disabled={reversingId !== null} onClick={() => reverse(movement.id)} title="沖銷"><RotateCcw size={15} /></button>}</td>
       </tr>
       {movement.reversedAt && <tr className="movement-reversed movement-reversal-detail"><td colSpan={11}>
         {movement.reversal ? <details>

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Copy, Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { channelTypeLabels, isSale, movementLabels } from "@/lib/inventory";
+import { requestJson } from "@/lib/client-request";
 import type { ChannelType, MovementType } from "@prisma/client";
 
 type Product = { id: string; sku: string; name: string; size: string | null; listPrice: number | null };
@@ -26,6 +27,8 @@ type BatchRow = {
 
 const channelRequiredTypes: MovementType[] = ["SHIP", "SALES_RETURN", "CONSIGN_OUT", "CONSIGN_RETURN", "CONSIGN_SOLD", "BUYOUT"];
 const shippingMovementTypes = new Set<MovementType>(["RECEIVE", "SHIP", "SALES_RETURN", "PURCHASE_RETURN", "CONSIGN_OUT", "CONSIGN_RETURN", "BUYOUT"]);
+// A whole table (up to 100 rows) is written in one transaction.
+const BATCH_TIMEOUT_MS = 60_000;
 const shippingMethods = ["7-11 店到店", "全家店到店", "郵局", "黑貓宅急便", "新竹物流", "Lalamove", "親送", "店取", "其他"];
 
 function productLabel(product: Product) {
@@ -56,7 +59,6 @@ export function MovementBatchEntry({ products, channels }: { products: Product[]
   const [shippingFee, setShippingFee] = useState("");
   const [shippingPayer, setShippingPayer] = useState("");
   const [shippingRecoverable, setShippingRecoverable] = useState("");
-  const [shippingGroupKey, setShippingGroupKey] = useState(() => crypto.randomUUID());
   const [rows, setRows] = useState<BatchRow[]>([emptyRow("initial")]);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
@@ -143,42 +145,36 @@ export function MovementBatchEntry({ products, channels }: { products: Product[]
     if (splitFreight && (Number(shippingRecoverable) < 0 || Number(shippingRecoverable) > Number(shippingFee))) return setMessage("向通路回收的運費需介於 0 與實際運費之間");
 
     setLoading(true);
-    let created = 0;
-    for (let index = 0; index < activeRows.length; index += 1) {
-      const row = activeRows[index];
-      const response = await fetch("/api/movements", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          occurredAt,
-          type,
-          channelId: channelId || "",
-          productId: row.productId,
-          quantity: row.quantity,
-          unitPrice: row.unitPrice,
-          referenceNo,
-          note: [commonNote, row.note].filter(Boolean).join("；"),
-          shippingMethod: shippingEnabled ? shippingMethod : "",
-          shippingFee: shippingEnabled && !splitFreight ? shippingFee : "",
-          shippingPayer: shippingEnabled && !splitFreight ? shippingPayer : "",
-          shippingGroupKey: shippingEnabled ? shippingGroupKey : "",
-          ...(splitFreight ? { shippingActual: shippingFee, shippingPaid: shippingFee, shippingRecoverable } : {}),
-        }),
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        setLoading(false);
-        setRows(activeRows.slice(index));
-        setMessage(`已成功寫入 ${created} 筆；第 ${index + 1} 筆失敗：${result.error ?? "異動無法儲存"}。未寫入的資料與同一筆運費識別已保留，可修正後繼續。`);
-        router.refresh();
-        return;
-      }
-      created += 1;
+    // One request, one transaction: either every row is written or none is, so a failure never leaves half a batch.
+    const result = await requestJson<{ created: number }>("/api/movements/batch", {
+      method: "POST",
+      body: JSON.stringify({ movements: activeRows.map((row) => ({
+        occurredAt,
+        type,
+        channelId: channelId || "",
+        productId: row.productId,
+        quantity: row.quantity,
+        unitPrice: row.unitPrice,
+        referenceNo,
+        note: [commonNote, row.note].filter(Boolean).join("；"),
+        shippingMethod: shippingEnabled ? shippingMethod : "",
+        shippingFee: shippingEnabled && !splitFreight ? shippingFee : "",
+        shippingPayer: shippingEnabled && !splitFreight ? shippingPayer : "",
+        ...(splitFreight ? { shippingActual: shippingFee, shippingPaid: shippingFee, shippingRecoverable } : {}),
+      })) }),
+    }, { timeoutMs: BATCH_TIMEOUT_MS, fallbackError: "異動無法儲存" });
+    if (!result.ok) {
+      setLoading(false);
+      setMessage(result.timedOut
+        ? `${result.error}這批 ${activeRows.length} 筆可能已全部寫入，請先看下方異動紀錄再決定是否重送。`
+        : `寫入失敗：${result.error}。這批資料都沒有寫入，已保留在表格中，修正後可再送出。`);
+      if (result.timedOut) router.refresh();
+      return;
     }
+    const created = result.data.created ?? activeRows.length;
 
     setLoading(false);
     setRows([emptyRow()]);
-    setShippingGroupKey(crypto.randomUUID());
     const hasShippingExpense = shippingEnabled && Number(shippingFee || 0) > 0 && ["COMPANY", "REIMBURSABLE"].includes(shippingPayer || "COMPANY");
     const shippingMessage = splitFreight
       ? `這次只建立 1 筆運費財務支出，其中 ${shippingRecoverable} 元會在 B2B 請款時向通路回收一次。`
