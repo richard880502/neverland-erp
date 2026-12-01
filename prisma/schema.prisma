@@ -323,6 +323,7 @@ model Product {
   imageThumbPath String?
   active      Boolean         @default(true)
   movements   StockMovement[]
+  inventoryBalances InventoryBalance[]
   shipmentLines ShipmentLine[]
   billingItems BillingStatementItem[]
   googleSheetQueues GoogleSheetProductQueue[]
@@ -359,6 +360,20 @@ model Channel {
   billingStatements BillingStatement[]
   createdAt DateTime        @default(now())
   updatedAt DateTime        @updatedAt
+}
+
+// Transactionally maintained ledger projection. channelKey encodes null as "0"
+// and a channel ID as "1" + ID, so null and real IDs never collide.
+// Keep per-type quantities to reuse the existing inventory/reversal rules.
+model InventoryBalance {
+  productId String
+  channelKey String
+  type MovementType
+  quantity BigInt
+  movementCount BigInt
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([productId, channelKey, type])
 }
 
 model StockMovement {

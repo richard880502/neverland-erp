@@ -1,3 +1,4 @@
+import { inventoryMovementTotals } from "@/lib/inventory-balance";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -131,11 +132,9 @@ async function findShipment(id: string) {
 
 /** Warehouse balance per product, from database totals (inventory deltas are linear in quantity). */
 async function warehouseByProduct(productIds: string[]) {
-  const groups = productIds.length
-    ? await prisma.stockMovement.groupBy({ by: ["productId", "type"], where: { productId: { in: productIds } }, _sum: { quantity: true } })
-    : [];
+  const groups = productIds.length ? await inventoryMovementTotals(prisma, { productIds }) : [];
   const warehouse = new Map(productIds.map((id) => [id, 0]));
-  for (const group of groups) warehouse.set(group.productId, (warehouse.get(group.productId) ?? 0) + deltas(group.type, group._sum.quantity ?? 0).warehouse);
+  for (const group of groups) warehouse.set(group.productId, (warehouse.get(group.productId) ?? 0) + deltas(group.type, group.quantity).warehouse);
   return warehouse;
 }
 
