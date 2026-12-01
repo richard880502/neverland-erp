@@ -528,6 +528,13 @@ enum ShipmentKind {
   BUYOUT
 }
 
+model DocumentSheetSetting {
+  id            String   @id
+  spreadsheetId String
+  templateTab   String
+  updatedAt     DateTime @updatedAt
+}
+
 model Shipment {
   id String @id @default(cuid())
   channelId String

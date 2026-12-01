@@ -20,6 +20,7 @@ const settingsLinks = [
   { href: "/account", label: "帳號與安全", icon: ShieldCheck },
   { href: "/users", label: "使用者控管", icon: Users, adminOnly: true },
   { href: "/settings/sync", label: "Google Sheet 同步", icon: DatabaseZap, adminOnly: true },
+  { href: "/settings/sheet-templates", label: "試算表公版", icon: ReceiptText, adminOnly: true },
   { href: "/settings/mcp", label: "AI Assistants / MCP", icon: Bot },
   { href: "/settings/api-keys", label: "API Key 管理", icon: KeyRound, adminOnly: true },
 ];

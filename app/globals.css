@@ -150,6 +150,7 @@ a { color: inherit; text-decoration: none; }
 .panel-header { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 18px; }
 .panel-header h2 { margin: 0; font-size: 18px; letter-spacing: -.025em; }
 .panel-header span { color: var(--muted); font-size: 12px; }
+.sheet-template-settings { display: grid; gap: 16px; }
 .chart { width: 100%; height: 300px; }
 
 .dashboard-brand { max-width: 1500px; margin: 0 auto; }

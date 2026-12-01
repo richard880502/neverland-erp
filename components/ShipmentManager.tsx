@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ExternalLink, FileSpreadsheet, PackageCheck, Pencil, Plus, Trash2, Truck } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -8,7 +9,6 @@ import { ShipmentProductPicker, type ShipmentKind, type ShipmentProduct, type Sh
 type Channel = {
   id: string; name: string; type: string; contactName: string | null; contactPhone: string | null; billingAddress: string | null;
   settlementRate: number | null; defaultShippingMethod: string | null; defaultShippingFee: number | null; defaultShippingPayer: string | null;
-  hasShippingSheet: boolean;
 };
 type Line = { productId: string; sku: string; name: string; size: string | null; quantity: number; retailPrice: number; tradePrice: number };
 type Freight = { actual: number; paid: number; recoverable: number } | null;
@@ -77,7 +77,14 @@ function FreightEditor({ value, onChange, disabled }: { value: FreightDraft; onC
   </div>;
 }
 
-export function ShipmentManager({ channels, products, shipments, canWrite }: { channels: Channel[]; products: ShipmentProduct[]; shipments: Shipment[]; canWrite: boolean }) {
+export function ShipmentManager({ channels, products, shipments, canWrite, hasSheetSetting, canManageSheetSetting }: {
+  channels: Channel[];
+  products: ShipmentProduct[];
+  shipments: Shipment[];
+  canWrite: boolean;
+  hasSheetSetting: boolean;
+  canManageSheetSetting: boolean;
+}) {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(emptyForm);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -200,6 +207,11 @@ export function ShipmentManager({ channels, products, shipments, canWrite }: { c
     </div>
 
     {message && <div className={message.tone === "error" ? "form-error" : "billing-autofill-note"} role={message.tone === "error" ? "alert" : "status"}>{message.text}</div>}
+    {canWrite && !hasSheetSetting && <div className="billing-autofill-note">
+      {canManageSheetSetting
+        ? <>要產生出貨表，請先到 <Link href="/settings/sheet-templates">試算表公版</Link> 設定出貨單。</>
+        : "要產生出貨表，請聯絡管理員設定共用試算表。"}
+    </div>}
 
     {canWrite && <form className="billing-create-grid" onSubmit={submit}>
       <div className="panel billing-form-panel">
@@ -224,7 +236,6 @@ export function ShipmentManager({ channels, products, shipments, canWrite }: { c
           {channel && form.kind === "CONSIGNMENT" && !rate && <p className="form-error">請在通路主檔設定寄賣比例，或選擇首批買斷。</p>}
           {preview.length !== form.lines.length && <p className="form-error">請移除已停用的品項後再儲存。</p>}
         </div>
-        {channel && !channel.hasShippingSheet && <p className="billing-hint">此通路尚未設定出貨工作簿與範本頁籤，草稿可以先存，但要到「通路主檔」設定後才能產生試算表。</p>}
         <div className="billing-two-col">
           <div className="field"><label>預計出貨日</label><input className="input" type="date" value={form.plannedDate} onChange={(event) => setForm({ ...form, plannedDate: event.target.value })} /></div>
           <div className="field"><label>物流方式</label><input className="input" list="shipment-methods" value={form.shippingMethod} onChange={(event) => setForm({ ...form, shippingMethod: event.target.value })} placeholder="例如 黑貓宅急便" /></div>
@@ -293,7 +304,7 @@ export function ShipmentManager({ channels, products, shipments, canWrite }: { c
             <td>{shipment.dispatchedAt ? <>寄出 {new Date(shipment.dispatchedAt).toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei" })}</> : <>預計 {shipment.plannedDate || "—"}</>}</td>
             <td><span className={`badge ${shipment.status === "DISPATCHED" ? "green" : ""}`}>{shipment.status === "DRAFT" ? "草稿" : "已出貨"}</span></td>
             <td><div className="shipment-row-actions">
-              {canWrite && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => call(`/api/shipments/${shipment.id}/sheet`, { method: "POST" }, "出貨表已更新。")} title="建立或更新 Google 試算表出貨單"><FileSpreadsheet size={14} />{shipment.sheetUrl ? "更新出貨表" : "產生出貨表"}</button>}
+              {canWrite && <button type="button" className="btn btn-secondary" disabled={busy || (!hasSheetSetting && !shipment.sheetUrl)} onClick={() => call(`/api/shipments/${shipment.id}/sheet`, { method: "POST" }, "出貨表已更新。")} title="建立或更新 Google 試算表出貨單"><FileSpreadsheet size={14} />{shipment.sheetUrl ? "更新出貨表" : "產生出貨表"}</button>}
               {shipment.sheetUrl && <a className="btn btn-secondary" href={shipment.sheetUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />開啟</a>}
               {canWrite && shipment.status === "DRAFT" && <>
                 <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => startEdit(shipment)}><Pencil size={14} />編輯</button>
