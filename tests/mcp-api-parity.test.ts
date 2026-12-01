@@ -10,6 +10,7 @@ import {
   movementTypeSchema,
 } from "../lib/services/movements";
 import { financeCreateSchema, financeItemSchema } from "../lib/services/finance";
+import { freightInputSchema, shipmentInputSchema } from "../lib/services/shipments";
 
 /**
  * API ↔ MCP parity gate:
@@ -48,6 +49,9 @@ test("browser/API entrypoints still validate against the shared source-of-truth 
   const routes = [
     { path: "app/api/movements/route.ts", schema: "movementInputSchema", service: "createInventoryMovement" },
     { path: "app/api/finance/transactions/route.ts", schema: "financeCreateSchema", service: "createFinanceTransaction" },
+    { path: "app/api/shipments/route.ts", schema: "shipmentInputSchema", service: "saveShipment" },
+    { path: "app/api/shipments/[id]/route.ts", schema: "shipmentInputSchema", service: "saveShipment" },
+    { path: "app/api/shipments/[id]/freight/route.ts", schema: "freightInputSchema", service: "updateShipmentFreight" },
   ];
   for (const route of routes) {
     const contents = readFileSync(join(process.cwd(), route.path), "utf8");
@@ -170,5 +174,22 @@ test("all MCP parity write tools stay gated by explicit high-risk scopes + confi
     assert.equal(tool.annotations.readOnlyHint, false);
     assert.equal(tool.annotations.idempotentHint, false);
     assert.ok(tool.inputSchema.properties?.confirmationToken, `${name} missing confirmationToken`);
+  }
+});
+
+test("shipment MCP tools expose every browser/API shipment field (lines map to items, productId or sku)", () => {
+  // MCP adds `shipment` (the draft to update; the API takes it from the URL) and names lines `items`.
+  const apiKeys = Object.keys(shipmentInputSchema.shape).map((key) => key === "lines" ? "items" : key);
+  const mcpKeys = Object.keys(props("save_shipment_draft")).filter((key) => !["confirmationToken", "shipment"].includes(key));
+  assert.deepEqual(sorted(mcpKeys), sorted(apiKeys),
+    "Shipment API fields changed: update save_shipment_draft's published schema and parser");
+  assert.deepEqual(props("save_shipment_draft").kind.enum, [...shipmentInputSchema.shape.kind.unwrap().options]);
+  const item = props("save_shipment_draft").items.items?.properties ?? {};
+  assert.deepEqual(sorted(Object.keys(item)), ["productId", "quantity", "sku"]);
+
+  const freightKeys = Object.keys(props("update_shipment_freight")).filter((key) => !["confirmationToken", "shipment"].includes(key));
+  assert.deepEqual(sorted(freightKeys), sorted(Object.keys(freightInputSchema.shape)));
+  for (const name of ["dispatch_shipment", "delete_shipment_draft", "render_shipment_sheet"]) {
+    assert.deepEqual(get(name).inputSchema.required, ["shipment"]);
   }
 });

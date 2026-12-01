@@ -13,6 +13,11 @@ import {
   hasFinanceMcpTool,
   listFinanceMcpTools,
 } from "@/lib/mcp/finance-tools";
+import {
+  callShipmentMcpTool,
+  hasShipmentMcpTool,
+  listShipmentMcpTools,
+} from "@/lib/mcp/shipment-tools";
 
 type McpToolResult = {
   content: Array<{ type: string; text: string }>;
@@ -121,6 +126,7 @@ export function listMcpTools(auth?: McpAuth) {
     ...listCoreMcpTools(auth).map(enhanceInventoryDateSchema),
     ...listBillingMcpTools(auth),
     ...listFinanceMcpTools(auth),
+    ...listShipmentMcpTools(auth),
   ];
 }
 
@@ -129,6 +135,8 @@ export async function callMcpTool(name: string, input: unknown, auth: McpAuth) {
     ? await callBillingMcpTool(name, input, auth)
     : hasFinanceMcpTool(name)
       ? await callFinanceMcpTool(name, input, auth)
-      : await callCoreMcpTool(name, normalizeInventoryDateInput(name, input), auth);
+      : hasShipmentMcpTool(name)
+        ? await callShipmentMcpTool(name, input, auth)
+        : await callCoreMcpTool(name, normalizeInventoryDateInput(name, input), auth);
   return normalizeMcpToolResult(name, annotatePreviewDate(name, input, result));
 }
