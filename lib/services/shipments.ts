@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import type { ExplicitFreight, MovementActor } from "@/lib/services/movements";
 import { assertFreight, createInventoryMovementInTransaction, serializableTransaction, syncShippingExpense, upsertShippingGroup } from "@/lib/services/movements";
 import { isLockTimeoutError, lockShipment, SHIPMENT_BUSY_MESSAGE } from "@/lib/services/shipment-lock";
+import { prepareShipmentMutation } from "@/lib/shipment-sheet-queue";
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().nullable();
 const optionalMoney = z.union([z.literal(""), z.null(), z.coerce.number().min(0).max(1_000_000)]).optional();
@@ -104,7 +105,10 @@ export async function saveShipment(input: ShipmentInput, actor: MovementActor, i
   assertWrite(actor);
   freightFromInput(input);
   return shipmentTransaction(async (tx) => {
-    if (id) await lockShipment(tx, id);
+    if (id) {
+      await lockShipment(tx, id);
+      await prepareShipmentMutation(tx, id);
+    }
     const { freight, data, lines } = await resolveShipmentDraft(tx, input, id);
     const shipment = id ? await tx.shipment.update({ where: { id }, data }) : await tx.shipment.create({ data });
     if (id) await tx.shipmentLine.deleteMany({ where: { shipmentId: id } });
@@ -118,6 +122,7 @@ export async function deleteShipmentDraft(id: string, actor: MovementActor) {
   assertWrite(actor);
   return shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
+    await prepareShipmentMutation(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id } });
     if (!shipment) throw new Error("找不到出貨單");
     if (shipment.status !== "DRAFT") throw new Error("已出貨的出貨單不可刪除");
@@ -131,6 +136,7 @@ export async function dispatchShipment(id: string, actor: MovementActor) {
   assertWrite(actor);
   return shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
+    await prepareShipmentMutation(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id }, include: { lines: true } });
     if (!shipment) throw new Error("找不到出貨單");
     if (shipment.status === "DISPATCHED") return shipment;
@@ -163,6 +169,7 @@ export async function updateShipmentFreight(id: string, input: FreightInput, act
   const freight = freightFromInput(input);
   return shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
+    await prepareShipmentMutation(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id }, include: { channel: true, lines: { include: { movement: { include: { product: true } } } } } });
     if (!shipment) throw new Error("找不到出貨單");
     if (shipment.status === "DRAFT") {
