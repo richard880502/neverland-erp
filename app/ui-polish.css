@@ -69,6 +69,34 @@
   min-height: 320px;
 }
 
+.movement-history tbody .movement-reversed {
+  background-color: var(--ui-bg-component);
+}
+.movement-history tbody .movement-reversed:hover {
+  background-color: var(--ui-bg-component-hover);
+}
+.movement-history tbody td { border-bottom-color: var(--ui-border-base); }
+.movement-history .movement-reversal-detail td { padding-block: 0 8px; }
+.movement-reversal-detail summary {
+  padding-block: 7px;
+  color: var(--ui-fg-subtle);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.movement-reversal-detail summary:focus-visible {
+  outline: 2px solid var(--ui-border-interactive);
+  outline-offset: 2px;
+}
+.movement-feedback {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-warning);
+  border-radius: var(--ui-radius-md);
+  background-color: var(--ui-bg-warning);
+  color: var(--ui-fg-warning);
+}
+.drawer > .movement-feedback { margin: 12px 18px 0; }
+
 /* --------------------------------------------------------------------------
    Google Sheet sync: preserve the original card content layout. Only normalize
    the grid boxes themselves: no inherited sibling top margin, equal row height,

@@ -106,14 +106,14 @@
 ) { background: var(--ui-bg-component); color: var(--ui-fg-base); }
 [data-theme="dark"] :is(.inventory-product-image, .inventory-detail-image) { background: var(--ui-bg-subtle); }
 [data-theme="dark"] :is(.input, .select, .textarea, .inventory-search, .inventory-select, .billing-search) {
-  background: var(--ui-bg-base);
+  background-color: var(--ui-bg-base);
   color: var(--ui-fg-base);
 }
 [data-theme="dark"] :is(.inventory-search input, .inventory-select select, .billing-search input) {
-  background: transparent;
+  background-color: transparent;
   color: var(--ui-fg-base);
 }
-[data-theme="dark"] .dashboard-filter-panel label :is(input, select) { background: var(--ui-bg-base); }
+[data-theme="dark"] .dashboard-filter-panel label :is(input, select) { background-color: var(--ui-bg-base); }
 [data-theme="dark"] th { background: var(--ui-bg-component); color: var(--ui-fg-subtle); }
 [data-theme="dark"] tbody tr:hover { background: var(--ui-bg-component-hover); }
 [data-theme="dark"] :is(.btn-primary, .login-form .btn-primary, .sync-action-card .btn-secondary, .skip-link) {

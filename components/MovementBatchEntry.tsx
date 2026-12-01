@@ -203,7 +203,7 @@ export function MovementBatchEntry({ products, channels }: { products: Product[]
     <summary><span className="btn btn-primary"><Plus size={16} />新增庫存異動</span></summary>
 
     <div style={{ padding: 18 }}>
-      {message && <div className="form-error" style={{ background: "#fff8df", color: "#786b3d", borderColor: "#d3bd69" }}>{message}</div>}
+      {message && <div className="movement-feedback" role="status">{message}</div>}
 
       <div className="form-grid" style={{ padding: 0 }}>
         <div className="field"><label>日期</label><input className="input" type="date" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} /></div>

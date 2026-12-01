@@ -104,7 +104,7 @@
 .shipment-row-actions .btn { padding: 6px 9px; font-size: 11px; gap: 5px; white-space: nowrap; }
 .shipment-filter { display: flex; gap: 6px; }
 .shipment-filter .btn { padding: 6px 12px; font-size: 11px; }
-.shipment-freight-row td { background: var(--surface-muted, #f7f6f1); }
+.shipment-freight-row td { background-color: var(--ui-bg-component); }
 .shipment-draft-products { margin-top: 12px; }
 .shipment-draft-products-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
 .shipment-draft-products-header > div, .shipment-draft-lines li > div { display: grid; gap: 3px; min-width: 0; }
