@@ -4,9 +4,20 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.3.0** · **準備發布：v3.3.1**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **最新已發布版本：v3.3.1** · **準備發布：v3.4.0**（完成 CI 後，透過 GitHub Actions 手動發布）
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.4.0 — 出貨表背景產生、獨立 Google Sheets worker、庫存餘額投影
+
+- **出貨表改為背景產生**：按「產生／更新出貨表」只排入佇列並立即回應（HTTP 202），畫面顯示「出貨表等待中／處理中」並自動更新狀態。Google Sheets 呼叫完全不在資料庫交易內，不再佔用連線或擋住其他出貨單；以 5 分鐘租約確保同時只有一個程序寫入，失敗時顯示原因並可再按一次重試。MCP `render_shipment_sheet` 確認後回傳 jobId，`get_shipment` 可查 `sheetJob` 狀態。
+- **獨立 Google Sheets worker（可選）**：同一個 Docker image 設定 `ERP_PROCESS_ROLE=worker` 即以 worker 身分啟動，負責商品／異動同步與出貨表佇列；web 設定 `ERP_SHEET_SYNC_MODE=external` 後不再執行排程。web 與 worker 各有獨立連線池（預設 10／3，可用 `ERP_DB_POOL_MAX` 調整），並以 `application_name` 區分。未設定時維持原本內建排程。
+- **庫存餘額投影 InventoryBalance**：由資料庫 trigger 隨每筆庫存異動即時維護各商品／通路／類型的加總，庫存總覽、庫存檢查與 MCP 出貨預覽改讀投影，不再加總歷史異動。異動帳仍是正式來源；如需暫時改回讀異動帳，設定 `ERP_INVENTORY_BALANCE_READS=ledger` 後重新部署。`npx tsx scripts/check-inventory-balance.ts` 可唯讀比對投影與異動帳。
+- **同步流程整理**：商品佇列不再於同一次同步中重複執行；本機排程避免重疊執行。
+
+相關變更：[出貨表背景佇列 PR #111](https://github.com/richard880502/neverland-erp/pull/111) · [獨立 worker PR #112](https://github.com/richard880502/neverland-erp/pull/112) · [庫存餘額投影 PR #113](https://github.com/richard880502/neverland-erp/pull/113) · [完整差異](https://github.com/richard880502/neverland-erp/compare/v3.3.1...main)。
+
+**部署**：本版有兩個 Prisma migration（`202612010002_shipment_sheet_jobs`、`202612010003_inventory_balance`），由 web 啟動時自動套用。InventoryBalance migration 會在回填期間短暫鎖住 `StockMovement` 寫入（等待鎖最多 10 秒）。啟用獨立 worker 時，worker 只跑 1 個 replica、不對外開放、不設 HTTP health check，環境變數與 web 相同並加上 `ERP_PROCESS_ROLE=worker`。
 
 ## v3.3.1 — 出貨單與庫存異動不再卡住、MCP 出貨單工具
 

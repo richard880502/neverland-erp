@@ -5,9 +5,9 @@ Default deployments remain compatible: without ERP_SHEET_SYNC_MODE, Next.js runs
 | Service | Command | Environment |
 | --- | --- | --- |
 | ERP web | existing Docker CMD | ERP_SHEET_SYNC_MODE=external; ERP_DB_POOL_MAX=10 |
-| ERP worker | ./node_modules/.bin/tsx scripts/sheet-worker.ts | ERP_DB_POOL_MAX=3 |
+| ERP worker | existing Docker CMD (`scripts/docker-start.sh`) | ERP_PROCESS_ROLE=worker; ERP_DB_POOL_MAX=3 |
 
-In Coolify configure the worker as an internal service with no public route or HTTP health check, restart policy, and the same DATABASE_URL and Google configuration as web. Use one worker replica initially: the existing product/movement queue does not guarantee cross-worker workbook serialization. Give SIGTERM a sufficiently long stop grace period for outstanding remote requests; forced termination relies on existing stale-job recovery. The direct tsx command avoids npm's signal forwarding. No new Redis or queue infrastructure is needed.
+In Coolify configure the worker as an internal service with no public route or HTTP health check, restart policy, and the same DATABASE_URL and Google configuration as web. Use one worker replica initially: the existing product/movement queue does not guarantee cross-worker workbook serialization. Give SIGTERM a sufficiently long stop grace period for outstanding remote requests; forced termination relies on existing stale-job recovery. `scripts/docker-start.sh` picks the role from ERP_PROCESS_ROLE because Coolify cannot override the start command of a Dockerfile build; it `exec`s tsx directly, avoiding npm's signal forwarding. The worker role does not apply migrations. No new Redis or queue infrastructure is needed.
 
 Run web migration before starting the new worker. During cutover avoid overlap between old embedded and external schedulers: disable the embedded scheduler, then start the single dedicated worker. Existing persisted jobs survive the short scheduling gap. Check worker logs and queued job progress; rollback by stopping worker and reverting ERP_SHEET_SYNC_MODE to embedded. Neither the PR nor merging it provisions the Coolify worker.
 
