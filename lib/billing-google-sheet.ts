@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getGoogleSheetsApiClient } from "@/lib/google-sheet-source";
+import { documentSheetUrl, duplicateDocumentSheet, quoteSheetName, readDocumentSheets } from "@/lib/document-google-sheet";
 import { findDocumentTemplate, getDocumentSheetSetting, type TemplateReference } from "@/lib/document-sheet-settings";
 
 const DEFAULT_BILLING_SPREADSHEET_ID = "1FTvHytDhqSqsDIY_2VnEmDXYNBuSujSgBIrHpa4c4WU";
@@ -15,10 +16,6 @@ function taipeiDate(value: Date) {
     month: "2-digit",
     day: "2-digit",
   }).format(value);
-}
-
-function quoteSheetName(value: string) {
-  return `'${value.replace(/'/g, "''")}'`;
 }
 
 function numberLabel(value: number) {
@@ -41,11 +38,8 @@ export async function getBillingSheetConfig() {
 
 export async function validateBillingTemplate(spreadsheetId: string, reference: TemplateReference) {
   const sheets = getGoogleSheetsApiClient(true);
-  const metadata = await sheets.spreadsheets.get({
-    spreadsheetId,
-    fields: "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))",
-  });
-  const template = findDocumentTemplate((metadata.data.sheets ?? []).flatMap(({ properties }) => properties ? [properties] : []), reference);
+  const workbookSheets = await readDocumentSheets(sheets, spreadsheetId);
+  const template = findDocumentTemplate(workbookSheets.flatMap(({ properties }) => properties ? [properties] : []), reference);
   if (!template?.title || template.sheetId == null) throw new Error("找不到指定的請款公版頁籤，請確認連結或頁籤名稱");
   if ((template.gridProperties?.rowCount ?? 0) < BASE_PAYMENT_ROW + 4 || (template.gridProperties?.columnCount ?? 0) < 9) {
     throw new Error("請款公版須包含第 33 列和 I 欄");
@@ -81,11 +75,7 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
 
   const { spreadsheetId, templateSheetName } = await getStatementSheetConfig(statement.id);
   const sheets = getGoogleSheetsApiClient(true);
-  const metadata = await sheets.spreadsheets.get({
-    spreadsheetId,
-    fields: "spreadsheetId,sheets(properties(sheetId,title,index))",
-  });
-  const workbookSheets = metadata.data.sheets ?? [];
+  const workbookSheets = await readDocumentSheets(sheets, spreadsheetId);
   const targetSheetName = statement.statementNo.slice(0, 100);
   const existing = workbookSheets.find((sheet) => sheet.properties?.title === targetSheetName)?.properties;
   if (existing?.sheetId != null) {
@@ -93,7 +83,7 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
       created: false,
       sheetId: existing.sheetId,
       sheetName: targetSheetName,
-      url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${existing.sheetId}`,
+      url: documentSheetUrl(spreadsheetId, existing.sheetId),
     };
   }
 
@@ -102,21 +92,11 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
 
   let createdSheetId: number | null = null;
   try {
-    const duplicated = await sheets.spreadsheets.batchUpdate({
-      spreadsheetId,
-      requestBody: {
-        requests: [
-          {
-            duplicateSheet: {
-              sourceSheetId: template.sheetId,
-              insertSheetIndex: (template.index ?? 0) + 1,
-              newSheetName: targetSheetName,
-            },
-          },
-        ],
-      },
+    createdSheetId = await duplicateDocumentSheet(sheets, spreadsheetId, {
+      sourceSheetId: template.sheetId,
+      insertSheetIndex: (template.index ?? 0) + 1,
+      newSheetName: targetSheetName,
     });
-    createdSheetId = duplicated.data.replies?.[0]?.duplicateSheet?.properties?.sheetId ?? null;
     if (createdSheetId == null) throw new Error("Google Sheet 公版複製失敗");
 
     const extraRows = Math.max(0, statement.items.length - (BASE_ITEM_END_ROW - BASE_ITEM_START_ROW + 1));
@@ -267,7 +247,7 @@ export async function openBillingGoogleSheet(statementId: string, actorUserId: s
       created: true,
       sheetId: createdSheetId,
       sheetName: targetSheetName,
-      url: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${createdSheetId}`,
+      url: documentSheetUrl(spreadsheetId, createdSheetId),
     };
   } catch (error) {
     if (createdSheetId != null) {

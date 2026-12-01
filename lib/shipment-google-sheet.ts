@@ -2,30 +2,22 @@ import { randomInt } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getGoogleSheetsApiClient } from "@/lib/google-sheet-source";
+import { documentSheetUrl, duplicateDocumentSheet, quoteSheetName, readDocumentSheets } from "@/lib/document-google-sheet";
 import { findDocumentTemplate, getDocumentSheetSetting, type TemplateReference } from "@/lib/document-sheet-settings";
-import { BASE_ITEM_ROWS, planShipmentSheet, SHIPMENT_HEADERS, SHIPMENT_SHEET_METADATA } from "@/lib/shipment-sheet-layout";
+import { BASE_ITEM_ROWS, planShipmentSheet, SHIPMENT_HEADERS, SHIPMENT_SHEET_METADATA, shipmentSheetTitle } from "@/lib/shipment-sheet-layout";
 
 const MARKER = "NEVERLAND_SHIPMENT_TEMPLATE_V1";
 const HEADERS = ["品項", "S", "M", "L", "XL", "2XL", "F"];
 type Shipment = Prisma.ShipmentGetPayload<{ include: { channel: true; lines: true } }>;
-function quote(name: string) { return `'${name.replace(/'/g, "''")}'`; }
 function day(date: Date | null) { return date ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(date) : ""; }
-
-async function readShipmentWorkbook(sheets: ReturnType<typeof getGoogleSheetsApiClient>, spreadsheetId: string) {
-  const response = await sheets.spreadsheets.get({
-    spreadsheetId,
-    fields: "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),developerMetadata(metadataId,metadataKey,metadataValue))",
-  });
-  return response.data.sheets ?? [];
-}
 
 export async function validateShipmentTemplate(
   spreadsheetId: string,
   reference: TemplateReference,
   sheets = getGoogleSheetsApiClient(true),
-  workbook?: Awaited<ReturnType<typeof readShipmentWorkbook>>,
+  workbook?: Awaited<ReturnType<typeof readDocumentSheets>>,
 ) {
-  const tabs = workbook ?? await readShipmentWorkbook(sheets, spreadsheetId);
+  const tabs = workbook ?? await readDocumentSheets(sheets, spreadsheetId, true);
   const template = findDocumentTemplate(tabs.flatMap(({ properties }) => properties ? [properties] : []), reference);
   if (template?.sheetId == null || !template.title) throw new Error("找不到指定的出貨公版頁籤，請確認連結或頁籤名稱");
   if (tabs.find((tab) => tab.properties?.sheetId === template.sheetId)?.developerMetadata?.some((entry) => entry.metadataKey === SHIPMENT_SHEET_METADATA)) {
@@ -33,7 +25,7 @@ export async function validateShipmentTemplate(
   }
   const response = await sheets.spreadsheets.values.batchGet({
     spreadsheetId,
-    ranges: [`${quote(template.title)}!A2:I2`, `${quote(template.title)}!A8:I11`],
+    ranges: [`${quoteSheetName(template.title)}!A2:I2`, `${quoteSheetName(template.title)}!A8:I11`],
   });
   const [headers, footer] = response.data.valueRanges ?? [];
   if (SHIPMENT_HEADERS.some((header, index) => headers?.values?.[0]?.[index] !== header)
@@ -53,13 +45,25 @@ export async function renderShipmentSheet(id: string, actorId: string) {
     const setting = shipment.sheetSpreadsheetId ? null : await getDocumentSheetSetting("shipment", tx);
     const spreadsheetId = shipment.sheetSpreadsheetId ?? setting?.spreadsheetId;
     if (!spreadsheetId) throw new Error("請由管理員到「試算表公版」設定出貨單");
+    if (setting) {
+      // New orders for the same workbook choose their titles one at a time.
+      await tx.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('shipment-sheet-workbook'), hashtext(${spreadsheetId}))::text`);
+    }
     const sheets = getGoogleSheetsApiClient(true);
-    const all = await readShipmentWorkbook(sheets, spreadsheetId);
-    const tabName = shipment.sheetTabName ?? `SHIP-${shipment.id}`;
-    if (setting?.templateTab === tabName) throw new Error("出貨頁籤名稱與公版頁籤重複");
-    const existing = all.find((s) => s.properties?.title === tabName);
+    const all = await readDocumentSheets(sheets, spreadsheetId, true);
+    // A Google batch may succeed before the ERP transaction saves the sheet link.
+    const existing = shipment.sheetTabName
+      ? all.find((sheet) => sheet.properties?.title === shipment.sheetTabName)
+      : all.find((sheet) => sheet.developerMetadata?.some((entry) =>
+        entry.metadataKey === SHIPMENT_SHEET_METADATA && entry.metadataValue?.split(":")[0] === id,
+      ));
     const tab = existing?.properties;
     if (shipment.sheetTabId != null && tab?.sheetId !== shipment.sheetTabId) throw new Error("已連結的出貨頁籤不存在或識別碼不符");
+    const tabName = tab?.title ?? shipmentSheetTitle(
+      shipment.channel.name,
+      shipment.plannedDate,
+      all.flatMap((sheet) => sheet.properties?.title ? [sheet.properties.title] : []),
+    );
     let sheetId: number;
     if (tab?.sheetId == null) {
       if (!setting) throw new Error("已連結的出貨頁籤不存在");
@@ -67,13 +71,14 @@ export async function renderShipmentSheet(id: string, actorId: string) {
       const usedIds = new Set(all.map((sheet) => sheet.properties?.sheetId));
       do { sheetId = randomInt(1, 2 ** 31); } while (usedIds.has(sheetId));
       const { requests, itemRows } = planShipmentSheet(shipment, sheetId, BASE_ITEM_ROWS);
-      await sheets.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [
-        { duplicateSheet: { sourceSheetId: template.sheetId, newSheetId: sheetId, newSheetName: tabName } },
+      await duplicateDocumentSheet(sheets, spreadsheetId, {
+        sourceSheetId: template.sheetId, newSheetId: sheetId, newSheetName: tabName,
+      }, [
         ...requests,
         { createDeveloperMetadata: { developerMetadata: {
           metadataKey: SHIPMENT_SHEET_METADATA, metadataValue: `${id}:${itemRows}`, location: { sheetId }, visibility: "DOCUMENT",
         } } },
-      ] } });
+      ]);
     } else {
       sheetId = tab.sheetId;
       const metadata = existing?.developerMetadata?.find((entry) => entry.metadataKey === SHIPMENT_SHEET_METADATA);
@@ -99,7 +104,7 @@ export async function renderShipmentSheet(id: string, actorId: string) {
         await updateLegacyShipmentSheet(sheets, spreadsheetId, tabName, sheetId, tab.gridProperties, shipment);
       }
     }
-    const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit#gid=${sheetId}`;
+    const url = documentSheetUrl(spreadsheetId, sheetId);
     await tx.shipment.update({ where: { id }, data: { sheetSpreadsheetId: spreadsheetId, sheetTabName: tabName, sheetTabId: sheetId, sheetUrl: url } });
     await tx.auditLog.create({ data: { userId: actorId, action: "SHIPMENT_SHEET_RENDERED", entityType: "Shipment", entityId: id } });
     return { url };
@@ -116,7 +121,7 @@ async function updateLegacyShipmentSheet(
   shipment: Shipment,
 ) {
     const id = shipment.id;
-    const ownership = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: [`${quote(tabName)}!BA1:BA2`] });
+    const ownership = await sheets.spreadsheets.values.batchGet({ spreadsheetId, ranges: [`${quoteSheetName(tabName)}!BA1:BA2`] });
     const ownerValues = ownership.data.valueRanges?.[0]?.values ?? [];
     if (ownerValues[0]?.[0] !== MARKER || (ownerValues[1]?.[0] && ownerValues[1][0] !== id)) throw new Error("出貨頁籤識別標記不符，已停止更新");
     const standard = HEADERS.slice(1);
