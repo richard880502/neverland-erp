@@ -4,9 +4,19 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.3.1** · **準備發布：v3.4.0**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **最新已發布版本：v3.4.0** · **準備發布：v3.4.1**（完成 CI 後，透過 GitHub Actions 手動發布）
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.4.1 — 出貨表失敗原因與排隊提示
+
+- **顯示出貨表失敗的實際原因**：背景產生出貨表失敗時，畫面與 MCP `get_shipment` 會顯示具體原因，例如公版未設定、頁籤識別資訊不符、服務帳號沒有編輯權限、找不到試算表或頁籤、Google 請求過於頻繁、逾時或無法連線；原始錯誤會寫入 worker log。
+- **修改草稿不再取消排隊中的出貨表**：worker 在開始處理時才讀取出貨單，排隊中修改草稿會直接以最新內容產生，不需重按。出貨表處理中時仍會暫時擋住修改。
+- **排隊過久提示**：出貨表排隊超過 2 分鐘仍未開始時，出貨單頁面會提示背景程式可能沒有在執行；`sheetJob` 新增 `requestedAt` 與 `stale` 欄位。
+
+相關變更：[出貨表失敗原因與排隊提示 PR #115](https://github.com/richard880502/neverland-erp/pull/115) · [完整差異](https://github.com/richard880502/neverland-erp/compare/v3.4.0...main)。
+
+**部署**：本版沒有新的 Prisma migration；web 與 worker 都會隨 `main` 自動部署。
 
 ## v3.4.0 — 出貨表背景產生、獨立 Google Sheets worker、庫存餘額投影
 
