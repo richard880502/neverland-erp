@@ -34,6 +34,8 @@ export function BillingDetailActions({ id, totalAmount, status, canWrite }: { id
         setMessage(result.error ?? "Google 請款單建立失敗");
         return;
       }
+      // The statement now links to its sheet; drop cached pages that predate it.
+      router.refresh();
       if (popup) {
         popup.opener = null;
         popup.location.href = result.url;

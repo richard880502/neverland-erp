@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import { Check, CheckCircle2, Copy, ExternalLink, Link2, ShieldCheck, Sparkles, Terminal, XCircle } from "lucide-react";
 
 type Connection = {
@@ -41,6 +42,7 @@ export function McpConnectionsManager({
   initialConnections: Connection[];
   configuredOrigin?: string;
 }) {
+  const router = useRouter();
   const [connections, setConnections] = useState(initialConnections);
   const [platform, setPlatform] = useState<Platform>("chatgpt");
   const browserOrigin = useSyncExternalStore(subscribeToOrigin, getBrowserOrigin, getServerOrigin);
@@ -72,6 +74,8 @@ export function McpConnectionsManager({
       setConnections((current) => current.map((connection) =>
         connection.id === id ? { ...connection, revokedAt: new Date().toISOString() } : connection
       ));
+      // Drop cached pages so returning here does not show the connection as active.
+      router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "撤銷失敗，請稍後再試。");
     } finally {
