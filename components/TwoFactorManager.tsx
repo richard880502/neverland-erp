@@ -32,6 +32,8 @@ export function TwoFactorManager({ enabled, recoveryCodesRemaining, recoveryCode
     const result = await response.json(); setLoading(false);
     if (!response.ok) return setError(result.error ?? "無法啟用雙重驗證");
     setRecoveryCodes(result.recoveryCodes); setSetup(null);
+    // The codes stay on screen (client state); refresh so cached pages show 2FA as enabled.
+    router.refresh();
   }
 
   async function submitEnabledAction(event: React.FormEvent<HTMLFormElement>) {
@@ -44,6 +46,7 @@ export function TwoFactorManager({ enabled, recoveryCodesRemaining, recoveryCode
     if (!response.ok) return setError(result.error ?? "操作失敗");
     if (action === "disable") { setAction(null); setMessage("雙重驗證已停用，其他登入裝置已登出。"); router.refresh(); return; }
     setRecoveryCodes(result.recoveryCodes); setAction(null);
+    router.refresh();
   }
 
   async function copyRecoveryCodes() {

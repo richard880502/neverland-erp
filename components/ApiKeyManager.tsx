@@ -63,6 +63,8 @@ export function ApiKeyManager({ initialApiKeys }: { initialApiKeys: ApiKey[] }) 
     const result = await response.json();
     if (!response.ok) { setError(result.error ?? "撤銷失敗"); return; }
     setApiKeys((current) => current.map((apiKey) => apiKey.id === id ? { ...apiKey, revokedAt: new Date().toISOString(), active: false } : apiKey));
+    // Drop cached pages so returning here does not show the key as active.
+    router.refresh();
   }
 
   return <>
