@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const SHIPPING_REIMBURSEMENT_REF = "BILLING_SHIPPING_REIMBURSEMENT:%";
+// "occurredAt" is a timestamp without time zone holding UTC (Prisma's default), so it
+// must be read as UTC before converting to Taipei local time. Applying
+// AT TIME ZONE 'Asia/Taipei' directly would treat the UTC value as Taipei time and
+// shift it the wrong way (a transaction dated the 1st would land in the previous month).
+const TAIPEI_MONTH = Prisma.sql`to_char((t."occurredAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Taipei', 'YYYY-MM')`;
 
 function monthIndex(month: string) {
   const match = month.match(/^(\d{4})-(\d{2})$/);
@@ -200,7 +205,7 @@ export async function getFinanceDashboardByDates(startDate: string, endDate: str
     `),
     prisma.$queryRaw<Array<{ month: string; netRevenue: Prisma.Decimal }>>(Prisma.sql`
       SELECT
-        to_char(date_trunc('month', t."occurredAt" AT TIME ZONE 'Asia/Taipei'), 'YYYY-MM') AS "month",
+        ${TAIPEI_MONTH} AS "month",
         COALESCE(SUM(CASE
           WHEN t."paymentStatus" NOT IN ('VOID','REFUNDED') THEN t."amount"
           WHEN t."paymentStatus" = 'REFUNDED' AND COALESCE(t."sourceRef", '') LIKE 'RETURN:%' THEN -t."amount"
@@ -214,7 +219,7 @@ export async function getFinanceDashboardByDates(startDate: string, endDate: str
     `),
     prisma.$queryRaw<Array<{ month: string; operatingExpense: Prisma.Decimal }>>(Prisma.sql`
       SELECT
-        to_char(date_trunc('month', t."occurredAt" AT TIME ZONE 'Asia/Taipei'), 'YYYY-MM') AS "month",
+        ${TAIPEI_MONTH} AS "month",
         COALESCE(SUM(CASE
           WHEN t."direction" = 'EXPENSE' THEN t."amount"
           WHEN t."direction" = 'INCOME' AND COALESCE(t."sourceRef", '') LIKE ${SHIPPING_REIMBURSEMENT_REF} THEN -t."amount"
@@ -232,7 +237,7 @@ export async function getFinanceDashboardByDates(startDate: string, endDate: str
     `),
     prisma.$queryRaw<Array<{ month: string; cogs: Prisma.Decimal }>>(Prisma.sql`
       SELECT
-        to_char(date_trunc('month', t."occurredAt" AT TIME ZONE 'Asia/Taipei'), 'YYYY-MM') AS "month",
+        ${TAIPEI_MONTH} AS "month",
         COALESCE(SUM(CASE
           WHEN i."unitCostSnapshot" IS NULL THEN 0
           WHEN t."paymentStatus" NOT IN ('VOID','REFUNDED') THEN i."quantity" * i."unitCostSnapshot"
