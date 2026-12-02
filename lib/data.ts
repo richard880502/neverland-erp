@@ -1,5 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { deltas, isSale, salesSign, sumInventory } from "@/lib/inventory";
+import { deltas, SALE_MOVEMENT_TYPES, sumInventory } from "@/lib/inventory";
 import { measureErpLoad } from "@/lib/erp-timing";
 import { inventoryMovementTotals } from "@/lib/inventory-balance";
 
@@ -54,24 +55,50 @@ export async function getInventoryRows() {
   });
 }
 
+type DashboardSalesGroup = { date: string; productName: string; channelId: string | null; channelName: string | null; quantity: number; revenue: number; transactions: number };
+
+const taipeiToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+/** Sales summed per Taipei calendar day, product name and channel.
+ * The database does the summing, so the result grows with the number of days that
+ * had sales rather than with the size of the movement history. Signs match the
+ * row-by-row rules: returns count negatively and reversal rows (negative
+ * quantities) cancel the sale they reverse. Only live, positive sales count as
+ * transactions.
+ */
+function dashboardSalesGroups() {
+  return prisma.$queryRaw<DashboardSalesGroup[]>(Prisma.sql`
+    SELECT
+      to_char((m."occurredAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Taipei', 'YYYY-MM-DD') AS "date",
+      p."name" AS "productName",
+      m."channelId" AS "channelId",
+      c."name" AS "channelName",
+      SUM(CASE WHEN m."type" = 'SALES_RETURN' THEN -m."quantity" ELSE m."quantity" END)::float8 AS "quantity",
+      SUM(CASE WHEN m."type" = 'SALES_RETURN' THEN -1 ELSE 1 END * COALESCE(m."unitPrice", 0) * m."quantity")::float8 AS "revenue",
+      (COUNT(*) FILTER (WHERE m."quantity" > 0 AND m."reversedAt" IS NULL AND m."reversalOfId" IS NULL))::float8 AS "transactions"
+    FROM "StockMovement" m
+    JOIN "Product" p ON p."id" = m."productId"
+    LEFT JOIN "Channel" c ON c."id" = m."channelId"
+    WHERE m."type"::text IN (${Prisma.join([...SALE_MOVEMENT_TYPES])})
+    GROUP BY 1, 2, 3, 4
+    ORDER BY 1, 2, 3
+  `);
+}
+
 export async function getDashboardData() {
-  const [inventory, movements] = await Promise.all([
+  const [inventory, groups] = await Promise.all([
     measureErpLoad("dashboard.inventory", getInventoryRows),
-    measureErpLoad("dashboard.movements", () => prisma.stockMovement.findMany({
-      select: {
-        type: true, quantity: true, unitPrice: true, occurredAt: true, reversedAt: true, reversalOfId: true,
-        product: { select: { name: true } },
-        channel: { select: { id: true, name: true } },
-      },
-      orderBy: { occurredAt: "asc" },
-    })),
+    measureErpLoad("dashboard.sales", dashboardSalesGroups),
   ]);
-  const sales = movements.filter((m) => isSale(m.type));
   const productNames = [...new Set(inventory.map((row) => row.name))].sort((a, b) => a.localeCompare(b, "zh-Hant"));
-  const channelOptions = [...new Map(movements.filter((movement) => movement.channel).map((movement) => [movement.channel!.id, movement.channel!])).values()]
-    .map((channel) => ({ id: channel.id, name: channel.name }))
+  // Channels that can narrow the dashboard: those with sales or with consignment stock locations.
+  const channelNames = new Map<string, string>();
+  for (const group of groups) if (group.channelId) channelNames.set(group.channelId, group.channelName ?? "未指定");
+  for (const row of inventory) for (const location of row.locations) channelNames.set(location.id, location.name);
+  const channelOptions = [...channelNames.entries()]
+    .map(([id, name]) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
-  const saleDates = sales.map((sale) => sale.occurredAt.toISOString().slice(0, 10));
+  const today = taipeiToday();
   return {
     inventory: inventory.map((row) => ({
       productName: row.name,
@@ -81,19 +108,17 @@ export async function getDashboardData() {
       lowStock: row.status === "補貨注意",
       locations: row.locations.map((location) => ({ channelId: location.id, quantity: location.quantity })),
     })),
-    sales: sales.map((sale) => ({
-      date: sale.occurredAt.toISOString().slice(0, 10),
-      productName: sale.product.name,
-      channelId: sale.channel?.id ?? null,
-      channelName: sale.channel?.name ?? "未指定",
-      quantity: salesSign(sale.type) * sale.quantity,
-      revenue: salesSign(sale.type) * Number(sale.unitPrice ?? 0) * sale.quantity,
-      countsAsTransaction: sale.quantity > 0 && !sale.reversedAt && !sale.reversalOfId,
+    sales: groups.map((group) => ({
+      date: group.date,
+      productName: group.productName,
+      channelId: group.channelId,
+      channelName: group.channelName ?? "未指定",
+      quantity: group.quantity,
+      revenue: group.revenue,
+      transactions: group.transactions,
     })),
     filters: { products: productNames, channels: channelOptions },
-    dateBounds: {
-      min: saleDates[0] ?? new Date().toISOString().slice(0, 10),
-      max: saleDates[saleDates.length - 1] ?? new Date().toISOString().slice(0, 10),
-    },
+    // Groups are ordered by date, so the first and last bound the sales history.
+    dateBounds: { min: groups[0]?.date ?? today, max: groups[groups.length - 1]?.date ?? today },
   };
 }

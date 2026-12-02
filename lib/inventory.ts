@@ -58,8 +58,11 @@ export function sumInventory(movements: Pick<MovementForCalc, "type" | "quantity
   );
 }
 
+/** Movement types that count as sales; SALES_RETURN counts negatively (see salesSign). */
+export const SALE_MOVEMENT_TYPES = ["SHIP", "CONSIGN_SOLD", "BUYOUT", "SALES_RETURN"] as const satisfies readonly MovementType[];
+
 export function isSale(type: MovementType) {
-  return type === "SHIP" || type === "CONSIGN_SOLD" || type === "BUYOUT" || type === "SALES_RETURN";
+  return (SALE_MOVEMENT_TYPES as readonly MovementType[]).includes(type);
 }
 
 export function salesSign(type: MovementType) {

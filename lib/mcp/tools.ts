@@ -50,7 +50,7 @@ function payloadWithDate<T extends { occurredAt?: Date }>(command: T) { return J
 const tools: Tool[] = [
   tool({ name: "get_dashboard_summary", description: "取得目前庫存、低庫存與銷售的摘要，不含完整資料庫資料。", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false }, scope: "dashboard:read", run: async () => {
     const data = await getDashboardData();
-    return { inventoryProducts: data.inventory.length, lowStock: data.inventory.filter((row) => row.lowStock).length, warehouseUnits: data.inventory.reduce((sum, row) => sum + row.warehouse, 0), consignmentUnits: data.inventory.reduce((sum, row) => sum + row.consignment, 0), salesRecords: data.sales.filter((sale) => sale.countsAsTransaction).length, dateBounds: data.dateBounds };
+    return { inventoryProducts: data.inventory.length, lowStock: data.inventory.filter((row) => row.lowStock).length, warehouseUnits: data.inventory.reduce((sum, row) => sum + row.warehouse, 0), consignmentUnits: data.inventory.reduce((sum, row) => sum + row.consignment, 0), salesRecords: data.sales.reduce((sum, sale) => sum + sale.transactions, 0), dateBounds: data.dateBounds };
   } }),
   tool({ name: "search_products", description: "依 SKU、商品名稱或尺寸搜尋商品。", inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } }, annotations: { readOnlyHint: true, idempotentHint: true, destructiveHint: false }, scope: "products:read", run: async (raw) => {
     const { query = "", limit = 30 } = z.object({ query: z.string().trim().max(160).optional(), limit: pagination.limit.optional() }).parse(raw);

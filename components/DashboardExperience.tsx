@@ -6,7 +6,8 @@ import { DashboardCharts, type TrendMode } from "@/components/DashboardCharts";
 
 type DashboardDataset = {
   inventory: Array<{ productName: string; total: number; warehouse: number; consignment: number; lowStock: boolean; locations: Array<{ channelId: string; quantity: number }> }>;
-  sales: Array<{ date: string; productName: string; channelId: string | null; channelName: string; quantity: number; revenue: number; countsAsTransaction: boolean }>;
+  // One row per Taipei day × product name × channel, already summed by the database.
+  sales: Array<{ date: string; productName: string; channelId: string | null; channelName: string; quantity: number; revenue: number; transactions: number }>;
   filters: { products: string[]; channels: Array<{ id: string; name: string }> };
   dateBounds: { min: string; max: string };
 };
@@ -34,7 +35,7 @@ function daySpan(start: string, end: string) {
 function metrics(rows: DashboardDataset["sales"]): PeriodMetrics {
   const revenue = rows.reduce((sum, row) => sum + row.revenue, 0);
   const units = rows.reduce((sum, row) => sum + row.quantity, 0);
-  return { revenue, units, transactions: rows.filter((row) => row.countsAsTransaction).length, average: units > 0 ? revenue / units : 0 };
+  return { revenue, units, transactions: rows.reduce((sum, row) => sum + row.transactions, 0), average: units > 0 ? revenue / units : 0 };
 }
 
 function comparison(current: number, previous: number) {
