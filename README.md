@@ -4,9 +4,19 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.4.0** · **準備發布：v3.4.1**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **最新已發布版本：v3.4.1** · **準備發布：v3.4.2**（完成 CI 後，透過 GitHub Actions 手動發布）
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.4.2 — 儀表板改由資料庫彙總、財務月報改用台北月份
+
+- **營運儀表板不再讀取全部異動**：銷售改由資料庫依「台北日期 × 商品 × 通路」彙總後傳到畫面，只讀銷售類型（出貨、寄賣售出、買斷、銷貨退回），不再隨庫存異動歷史筆數變慢。日期、商品、通路篩選與前期比較仍即時運作；退貨、沖銷與交易筆數的計算規則不變。
+- **儀表板日期改用台北時間**：與請款、財務一致，台灣時間 08:00 前的銷售會回到實際日期。通路篩選只列出有銷售或有寄賣庫存的通路。
+- **修正財務月趨勢的月份歸屬**：月趨勢原本把 UTC 時間反方向換算成台北時間，日期為 1 號的交易會被算到上個月，查詢區間從 1 號開始時甚至會從趨勢圖消失。現在依台北月份分組，趨勢加總與 KPI 一致，且不受資料庫連線時區影響；MCP 財務工具一併修正。部署後歷史各月趨勢數字會因此改變，KPI 總數不變。
+
+相關變更：[儀表板資料庫彙總 PR #119](https://github.com/richard880502/neverland-erp/pull/119) · [財務月份修正 PR #120](https://github.com/richard880502/neverland-erp/pull/120) · [完整差異](https://github.com/richard880502/neverland-erp/compare/v3.4.1...main)。
+
+**部署**：本版沒有新的 Prisma migration；web 與 worker 都會隨 `main` 自動部署。
 
 ## v3.4.1 — 出貨表失敗原因與排隊提示
 
