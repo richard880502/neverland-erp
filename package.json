@@ -26,7 +26,7 @@
     "@prisma/client": "7.10.1",
     "bcryptjs": "3.0.3",
     "googleapis": "^190.0.0",
-    "lucide-react": "1.82.0",
+    "lucide-react": "1.83.0",
     "next": "16.4.6",
     "otplib": "13.6.0",
     "pg": "^8.23.1",
@@ -35,7 +35,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "3.11.2",
-    "sharp": "0.35.5",
+    "sharp": "0.35.6",
     "tsx": "4.23.15",
     "zod": "4.6.7"
   },
@@ -51,7 +51,7 @@
   },
   "overrides": {
     "postcss": "8.5.28",
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
