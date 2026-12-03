@@ -4,9 +4,19 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.4.1** · **準備發布：v3.4.2**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **最新已發布版本：v3.4.2** · **準備發布：v3.4.3**（完成 CI 後，透過 GitHub Actions 手動發布）
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.4.3 — 切回看過的頁面立即顯示
+
+- **頁面快取 30 秒**：30 秒內回到剛看過的頁面（例如從「庫存異動」切回「即時庫存」），會直接顯示瀏覽器端保存的畫面，不必等伺服器重新產生。超過 30 秒或第一次開啟的頁面仍會即時讀取。
+- **在網頁上修改資料後不會看到舊畫面**：儲存、送出等操作完成後會清除所有快取的頁面。這次補上原本漏掉的幾處：撤銷 API Key、撤銷 AI 助理（MCP）連線、建立 Google 請款單、啟用雙重驗證與重新產生備援碼。
+- **其他來源的變更**：其他人、AI 助理（MCP）或背景 worker 造成的修改，最晚 30 秒後切換頁面就會看到；需要立刻確認時，重新整理瀏覽器即可。出貨單頁的出貨表狀態仍會自動輪詢更新。
+
+相關變更：[頁面快取 PR #122](https://github.com/richard880502/neverland-erp/pull/122) · [完整差異](https://github.com/richard880502/neverland-erp/compare/v3.4.2...main)。
+
+**部署**：本版沒有新的 Prisma migration；web 與 worker 都會隨 `main` 自動部署（本版只改動網頁）。
 
 ## v3.4.2 — 儀表板改由資料庫彙總、財務月報改用台北月份
 
