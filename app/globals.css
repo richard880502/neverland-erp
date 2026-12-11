@@ -15,6 +15,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); }
+.pwa-offline-status { margin: 0; padding: 10px 16px; border-bottom: 1px solid currentColor; color: var(--paper); background: var(--ink); text-align: center; font-size: 14px; }
 body {
   font-family: "Helvetica Neue", "PingFang TC", "Noto Sans TC", Arial, sans-serif;
   background-image: radial-gradient(rgba(23,24,22,.045) .55px, transparent .55px);

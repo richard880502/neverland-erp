@@ -9,6 +9,14 @@ const nextConfig: NextConfig = {
     // changes made elsewhere (other users, MCP, the sheet worker) appear within 30 seconds.
     staleTimes: { dynamic: 30 },
   },
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+    ];
+  },
   async rewrites() {
     // Local-upload packagers can omit dot-directories. Keep the public RFC
     // paths while compiling their handlers from a normal application folder.
