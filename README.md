@@ -4,9 +4,17 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **最新已發布版本：v3.4.2** · **準備發布：v3.4.3**（完成 CI 後，透過 GitHub Actions 手動發布）
+> **目前程式版本：v3.5.0** · 已發布版本請見 GitHub Releases。
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.5.0 — 手機 PWA
+
+- **加入主畫面**：在手機上開啟已部署的 HTTPS ERP 網址。iPhone 使用 Safari 的「分享 → 加入主畫面」。Android 使用 Chrome 選單中的「安裝應用程式」或「加入主畫面」。安裝後可從圖示以獨立視窗開啟 ERP。
+- **離線提示**：失去連線時會顯示通知。離線開啟頁面時也會看到提示，恢復連線後可點「再試一次」。
+- **資料保護**：Service Worker 只快取公開的離線提示頁。庫存、請款及出貨仍須連線操作。
+
+相關變更：[手機 PWA PR #127](https://github.com/richard880502/neverland-erp/pull/127)。
 
 ## v3.4.3 — 切回看過的頁面立即顯示
 
@@ -183,7 +191,7 @@ npm run build
 
 PR 的 GitHub Actions CI 同時執行相依性安全檢查與 Docker 建置／健康檢查；正式部署由 Coolify 工作流程追蹤。財務 Excel 匯入的 Python parser 也保留靜態檢查。
 
-**v3.3.0 發版方式**：當 `main` 的 CI、安全性、Docker 及 Coolify 檢查通過後，在 GitHub **Actions → Publish release → Run workflow** 選擇 `main`，輸入 `v3.3.0`。工作流程會核對 `package.json`、`package-lock.json`、README 的版本說明及必要檢查，再建立 Git Tag／GitHub Release；**合併或部署不會自動發布 Release**。
+當 `main` 的 CI、安全性、Docker、CodeQL 與 Coolify 檢查通過後，在 GitHub **Actions → Publish release → Run workflow** 選擇 `main`，輸入要發布的版本（例如 `v3.5.0`）。工作流程會核對 `package.json`、`package-lock.json`、README 的版本說明及必要檢查，再建立 Git Tag 與 GitHub Release。
 
 ## 文件與歷史
 
