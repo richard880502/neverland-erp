@@ -2,6 +2,7 @@ import { createHash } from "crypto";
 import { ChannelType, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getGoogleSheetConnectionSetting, getGoogleSheetSyncConfig, readGoogleSheetWorkbook, type GoogleSheetWorkbook } from "@/lib/google-sheet-source";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 type SyncEntity = "PRODUCT" | "CHANNEL";
 export type SyncItemStatus = "NEW" | "MODIFIED" | "CONFLICT" | "UNCHANGED" | "ERROR";
@@ -429,6 +430,12 @@ export async function applyGoogleSheetSyncRun(runId: string, actorId: string | n
         },
       });
     }, { timeout: 60_000, maxWait: 10_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+    void notifyMedusa(
+      items
+        .filter((item) => item.entityType === "PRODUCT" && item.data && item.status !== "ERROR" && item.status !== "CONFLICT")
+        .map((item) => (item.data as ProductData).sku),
+    );
 
     return prisma.googleSheetSyncRun.findUniqueOrThrow({ where: { id: runId } });
   } catch (error) {

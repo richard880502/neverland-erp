@@ -5,6 +5,7 @@ import { assertSameOrigin, authErrorResponse, clientIp, requireApiUser } from "@
 import { enqueueGoogleSheetProduct } from "@/lib/google-sheet-product-queue";
 import { prisma } from "@/lib/prisma";
 import { removeProductImages, saveProductImage } from "@/lib/uploads";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 const commonSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -132,6 +133,8 @@ export async function POST(request: Request) {
       }
       return created;
     });
+
+    void notifyMedusa(products.map((product) => product.sku));
 
     return NextResponse.json({ products, count: products.length }, { status: 201 });
   } catch (error) {

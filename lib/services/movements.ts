@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { deltas, isSale, sumInventory } from "@/lib/inventory";
 import { enqueueGoogleSheetMovement } from "@/lib/google-sheet-movement-queue";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 export const movementTypeSchema = z.enum(["RECEIVE", "SHIP", "SALES_RETURN", "PURCHASE_RETURN", "CONSIGN_OUT", "CONSIGN_RETURN", "CONSIGN_SOLD", "BUYOUT", "DEFECT", "ADJUSTMENT"]);
 const shippingPayerSchema = z.enum(["COMPANY", "REIMBURSABLE", "CUSTOMER", "CHANNEL", "SUPPLIER"]);
@@ -305,7 +306,10 @@ export async function createInventoryMovementInTransaction(tx: Prisma.Transactio
 
 export async function createInventoryMovement(input: MovementInput, actor: MovementActor) {
   assertCanWrite(actor);
-  return serializableTransaction((tx) => createInventoryMovementInTransaction(tx, input, actor));
+  const movement = await serializableTransaction((tx) => createInventoryMovementInTransaction(tx, input, actor));
+  const product = await prisma.product.findUnique({ where: { id: movement.productId }, select: { sku: true } });
+  if (product) void notifyMedusa([product.sku]);
+  return movement;
 }
 
 /** A single serializable transaction makes multi-SKU shipment and its one
@@ -330,6 +334,11 @@ export async function createInventoryMovementsBatch(inputs: MovementInput[], act
     }
     return created;
   });
+  const products = await prisma.product.findMany({
+    where: { id: { in: [...new Set(movements.map((movement) => movement.productId))] } },
+    select: { sku: true },
+  });
+  void notifyMedusa(products.map((product) => product.sku));
   return { movements, shippingGroupKey: groupKey };
 }
 
@@ -361,7 +370,7 @@ export async function createConsignmentDirectFulfillment(input: ConsignmentDirec
   assertCanWrite(actor);
   if (input.sourceChannelId === input.salesChannelId) throw new Error("寄賣來源與銷售通路不可相同");
 
-  return serializableTransaction(async (tx) => {
+  const result = await serializableTransaction(async (tx) => {
     const [product, sourceChannel, salesChannel, existing] = await Promise.all([
       tx.product.findUnique({ where: { id: input.productId } }),
       tx.channel.findUnique({ where: { id: input.sourceChannelId } }),
@@ -396,11 +405,14 @@ export async function createConsignmentDirectFulfillment(input: ConsignmentDirec
     } });
     return { returned, shipped };
   });
+  const product = await prisma.product.findUnique({ where: { id: input.productId }, select: { sku: true } });
+  if (product) void notifyMedusa([product.sku]);
+  return result;
 }
 
 export async function reverseInventoryMovement(id: string, actor: MovementActor) {
   assertCanWrite(actor);
-  return serializableTransaction(async (tx) => {
+  const reversal = await serializableTransaction(async (tx) => {
     const original = await tx.stockMovement.findUnique({ where: { id }, include: { reversal: true, channel: true } });
     if (!original) throw new Error("找不到這筆異動");
     const shipmentLine = await tx.shipmentLine.findUnique({ where: { movementId: id } });
@@ -454,4 +466,7 @@ export async function reverseInventoryMovement(id: string, actor: MovementActor)
       metadata: { type: original.type, quantity: original.quantity, shippingFinanceVoided, source: actor.source ?? "WEB", connectionId: actor.connectionId, clientId: actor.clientId }, ipAddress: actor.ipAddress ?? null } });
     return reversal;
   });
+  const product = await prisma.product.findUnique({ where: { id: reversal.productId }, select: { sku: true } });
+  if (product) void notifyMedusa([product.sku]);
+  return reversal;
 }
