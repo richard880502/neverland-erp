@@ -6,6 +6,7 @@ import { requireApiKey } from "@/lib/api-key-auth";
 import { prisma } from "@/lib/prisma";
 import { sumInventory } from "@/lib/inventory";
 import { enqueueGoogleSheetMovement } from "@/lib/google-sheet-movement-queue";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 const MEDUSA_SYNC_USER_EMAIL = "medusa-sync@internal.neverland";
 const MEDUSA_CHANNEL_NAME = "官網";
@@ -97,6 +98,8 @@ export async function POST(request: Request) {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+
+    void notifyMedusa(input.items.map((item) => item.sku));
 
     return NextResponse.json(movements, { status: replayed ? 200 : 201 });
   } catch (error) {

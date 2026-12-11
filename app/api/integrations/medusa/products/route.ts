@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authErrorResponse } from "@/lib/auth";
 import { requireApiKey } from "@/lib/api-key-auth";
 import { prisma } from "@/lib/prisma";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 const schema = z.object({
   items: z
@@ -35,6 +36,8 @@ export async function POST(request: Request) {
       if (existing) alreadyExisted.push(item.sku);
       else created.push(item.sku);
     }
+
+    void notifyMedusa(parsed.data.items.map((item) => item.sku));
 
     return NextResponse.json({ created, alreadyExisted }, { status: 200 });
   } catch (error) {

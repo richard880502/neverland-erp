@@ -5,6 +5,7 @@ import { assertSameOrigin, authErrorResponse, clientIp, requireApiUser } from "@
 import { enqueueGoogleSheetProduct } from "@/lib/google-sheet-product-queue";
 import { prisma } from "@/lib/prisma";
 import { removeProductImages } from "@/lib/uploads";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 const statusUpdateSchema = z.object({ active: z.boolean() }).strict();
 const nullableAmount = z.number().finite().min(0).nullable();
@@ -83,6 +84,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       });
       return updated;
     });
+    void notifyMedusa([product.sku]);
     return NextResponse.json(product);
   } catch (error) {
     const authError = authErrorResponse(error);
