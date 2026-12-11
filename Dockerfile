@@ -1,6 +1,19 @@
-FROM node:24-alpine AS deps
+# Normalize only the app version so release bumps reuse npm ci layers.
+FROM node:24-alpine AS manifests
 WORKDIR /app
 COPY package.json package-lock.json ./
+RUN node -e '\
+  const fs = require("node:fs"); \
+  for (const file of ["package.json", "package-lock.json"]) { \
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8")); \
+    manifest.version = "0.0.0"; \
+    if (file === "package-lock.json") manifest.packages[""].version = manifest.version; \
+    fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n"); \
+  }'
+
+FROM node:24-alpine AS deps
+WORKDIR /app
+COPY --from=manifests /app/package.json /app/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 FROM node:24-alpine AS builder
@@ -20,8 +33,9 @@ ENV HOSTNAME=0.0.0.0
 # Finance XLSX import uses the Python standard-library parser; the retired
 # Billing PDF/XLSX exporter and its LibreOffice/UNO/fonts are no longer needed.
 RUN apk add --no-cache python3
-COPY package.json package-lock.json ./
+COPY --from=manifests /app/package.json /app/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY package.json package-lock.json ./
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
