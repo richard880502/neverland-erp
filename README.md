@@ -4,9 +4,16 @@ Neverland ERP 是面向品牌商品、總倉、直營與寄賣通路的輕量 ER
 
 資料以 **PostgreSQL 為正式來源**：庫存由不可變更的異動帳計算；請款金額與品項快照保存在 ERP。Google Sheets 用於同步與出貨／請款文件的線上編輯，不作為正式帳本。
 
-> **目前程式版本：v3.5.0** · 已發布版本請見 GitHub Releases。
+> **目前程式版本：v3.5.1** · 已發布版本請見 GitHub Releases。
 >
 > [GitHub Releases](https://github.com/richard880502/neverland-erp/releases) · [MCP 連線說明](docs/mcp-chatgpt-codex.md) · [操作與維運參考](docs/operations-reference.md)
+
+## v3.5.1 — Medusa 庫存同步
+
+- Medusa 可讀取 ERP 總倉庫存，也可指定 SKU 查詢。設定 `MEDUSA_NOTIFY_URL` 與 `MEDUSA_NOTIFY_SECRET` 後，ERP 會在庫存或商品異動後通知 Medusa 更新。
+- Medusa 訂單取消時可沖銷對應的 ERP 庫存異動。重送同一筆取消請求不會重複回補庫存。
+
+相關變更：[ERP 庫存同步 PR #131](https://github.com/richard880502/neverland-erp/pull/131)。
 
 ## v3.5.0 — 手機 PWA
 
