@@ -4,6 +4,7 @@ import type { ExplicitFreight, MovementActor } from "@/lib/services/movements";
 import { assertFreight, createInventoryMovementInTransaction, serializableTransaction, syncShippingExpense, upsertShippingGroup } from "@/lib/services/movements";
 import { isLockTimeoutError, lockShipment, SHIPMENT_BUSY_MESSAGE } from "@/lib/services/shipment-lock";
 import { prepareShipmentMutation } from "@/lib/shipment-sheet-queue";
+import { notifyMedusa } from "@/lib/medusa-notify";
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().nullable();
 const optionalMoney = z.union([z.literal(""), z.null(), z.coerce.number().min(0).max(1_000_000)]).optional();
@@ -134,7 +135,8 @@ export async function deleteShipmentDraft(id: string, actor: MovementActor) {
 
 export async function dispatchShipment(id: string, actor: MovementActor) {
   assertWrite(actor);
-  return shipmentTransaction(async (tx) => {
+  let dispatchedSkus: string[] = [];
+  const result = await shipmentTransaction(async (tx) => {
     await lockShipment(tx, id);
     await prepareShipmentMutation(tx, id);
     const shipment = await tx.shipment.findUnique({ where: { id }, include: { lines: true } });
@@ -157,8 +159,13 @@ export async function dispatchShipment(id: string, actor: MovementActor) {
     }
     const updated = await tx.shipment.update({ where: { id }, data: { status: "DISPATCHED", dispatchedAt: now }, include: { lines: true } });
     await tx.auditLog.create({ data: { userId: actor.userId, action: "SHIPMENT_DISPATCHED", entityType: "Shipment", entityId: id, metadata: { freight }, ipAddress: actor.ipAddress ?? null } });
+    const products = await tx.product.findMany({ where: { id: { in: shipment.lines.map((line) => line.productId) } }, select: { sku: true } });
+    dispatchedSkus = products.map((product) => product.sku);
     return updated;
   });
+  // Dispatch moves stock out of the warehouse, so Medusa must re-read it. Only after commit; failure never undoes the dispatch.
+  if (dispatchedSkus.length) void notifyMedusa(dispatchedSkus);
+  return result;
 }
 
 /** Fill in or correct freight after dispatch ("運費待確認" → actual amounts).

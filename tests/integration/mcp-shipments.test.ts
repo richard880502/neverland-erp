@@ -106,8 +106,29 @@ test("MCP shipment tools run the ERP shipment flow with preview and confirmation
   const dispatchPreview = await prepare("dispatch_shipment", { shipment: draft.id }, auth);
   assert.equal(dispatchPreview.preview.canDispatch, true);
   assert.deepEqual((dispatchPreview.preview.lines as Array<{ warehouseAfter: number }>).map((line) => line.warehouseAfter), [2]);
-  const dispatched = (await callMcpTool("dispatch_shipment", { shipment: draft.id, confirmationToken: dispatchPreview.confirmationToken }, auth)).structuredContent as { shipment: { status: string } };
+  // Dispatch tells Medusa which SKUs left the warehouse (after commit, signed).
+  const notified: Array<{ url: string; body: string; signature: string | null }> = [];
+  const realFetch = globalThis.fetch;
+  const notifyEnv = { url: process.env.MEDUSA_NOTIFY_URL, secret: process.env.MEDUSA_NOTIFY_SECRET };
+  process.env.MEDUSA_NOTIFY_URL = "http://medusa.test/hooks/erp/changed";
+  process.env.MEDUSA_NOTIFY_SECRET = "test-secret";
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    notified.push({ url: String(url), body: String(init?.body), signature: new Headers(init?.headers).get("X-Neverland-Signature") });
+    return new Response(null, { status: 202 });
+  }) as typeof fetch;
+  let dispatched: { shipment: { status: string } };
+  try {
+    dispatched = (await callMcpTool("dispatch_shipment", { shipment: draft.id, confirmationToken: dispatchPreview.confirmationToken }, auth)).structuredContent as { shipment: { status: string } };
+  } finally {
+    globalThis.fetch = realFetch;
+    if (notifyEnv.url === undefined) delete process.env.MEDUSA_NOTIFY_URL; else process.env.MEDUSA_NOTIFY_URL = notifyEnv.url;
+    if (notifyEnv.secret === undefined) delete process.env.MEDUSA_NOTIFY_SECRET; else process.env.MEDUSA_NOTIFY_SECRET = notifyEnv.secret;
+  }
   assert.equal(dispatched.shipment.status, "DISPATCHED");
+  assert.equal(notified.length, 1);
+  assert.equal(notified[0].url, "http://medusa.test/hooks/erp/changed");
+  assert.deepEqual(JSON.parse(notified[0].body), { skus: [skus[0]] });
+  assert.match(notified[0].signature ?? "", /^[0-9a-f]{64}$/);
   const movements = await prisma.stockMovement.findMany({ where: { referenceNo: draft.id } });
   assert.deepEqual(movements.map((m) => [m.type, m.quantity, Number(m.unitPrice)]), [["CONSIGN_OUT", 3, 600]]);
   await assert.rejects(callMcpTool("dispatch_shipment", { shipment: draft.id }, auth), /已出貨/);
